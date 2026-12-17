@@ -100,6 +100,27 @@ class Parsers(unittest.TestCase):
             fetch.parse_datacenters(body({"elements": [], "remark": "runtime error: Query timed out"}))
 
 
+class Retries(unittest.TestCase):
+    def test_returns_first_success_and_waits_between(self):
+        waits, calls = [], []
+
+        def flaky():
+            calls.append(1)
+            if len(calls) < 3:
+                raise OSError("429")
+            return "ok"
+
+        self.assertEqual(fetch.first_success([(0, flaky), (5, flaky), (9, flaky)], waits.append), "ok")
+        self.assertEqual(waits, [5, 9])
+
+    def test_raises_last_error(self):
+        def boom():
+            raise OSError("down")
+
+        with self.assertRaises(OSError):
+            fetch.first_success([(0, boom), (0, boom)])
+
+
 class Failures(unittest.TestCase):
     previous = {"ok": True, "fetched_at": "2026-12-17T11:00:00Z", "items": [{"id": "old"}]}
 

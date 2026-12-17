@@ -63,6 +63,20 @@ def http_get(url, data=None, timeout=60):
     return body
 
 
+def first_success(attempts, pause=time.sleep):
+    """Try (delay_seconds, function) pairs in order; return the first result."""
+    error = None
+    for delay, attempt in attempts:
+        if delay:
+            pause(delay)
+        try:
+            return attempt()
+        except Exception as exc:
+            error = exc
+            print(f"[retry] {type(exc).__name__}: {exc}", file=sys.stderr)
+    raise error
+
+
 def query(base, **params):
     return base + "?" + urllib.parse.urlencode(params)
 
@@ -285,7 +299,9 @@ def fetch_headlines():
     url = query("https://api.gdeltproject.org/api/v2/doc/doc",
                 query="(earthquake OR flood OR wildfire OR outbreak OR ceasefire) sourcelang:english",
                 mode="artlist", format="json", maxrecords=60, timespan="24h", sort="datedesc")
-    return parse_headlines(http_get(url))
+    # GDELT rate-limits by IP address, and hosted runners share addresses.
+    get = lambda: parse_headlines(http_get(url))
+    return first_success([(0, get), (15, get), (45, get)])
 
 
 def fetch_arxiv():
@@ -310,11 +326,23 @@ def fetch_biomed():
     return parse_biomed(http_get(url))
 
 
+OVERPASS_SERVERS = (
+    "https://overpass-api.de/api/interpreter",
+    "https://lz4.overpass-api.de/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+)
+
+
 def fetch_datacenters():
     ql = '[out:json][timeout:180];nwr["telecom"="data_center"];out center tags;'
-    body = http_get("https://overpass-api.de/api/interpreter",
-                    data=urllib.parse.urlencode({"data": ql}).encode(), timeout=240)
-    return parse_datacenters(body)
+    data = urllib.parse.urlencode({"data": ql}).encode()
+    # Public servers come and go, so try several. Parsing is inside the attempt
+    # because a server can answer 200 with an error message.
+    return first_success([
+        (0, lambda url=url: parse_datacenters(http_get(url, data=data, timeout=200)))
+        for url in OVERPASS_SERVERS
+    ])
 
 
 # name: (fetcher, minimum age in hours before refetching, may be legitimately empty)
