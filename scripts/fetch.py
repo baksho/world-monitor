@@ -5,10 +5,12 @@ A source that fails keeps its previous items (marked stale) so that one broken
 feed never empties the site. Sample data is never written by this script.
 """
 import argparse
+import html
 import json
 import math
 import os
 import re
+import socket
 import sys
 import time
 import urllib.parse
@@ -75,6 +77,13 @@ def first_success(attempts, pause=time.sleep):
             error = exc
             print(f"[retry] {type(exc).__name__}: {exc}", file=sys.stderr)
     raise error
+
+
+def ipv4_only(resolve=socket.getaddrinfo):
+    """Hosted runners have no IPv6 route; asking only for IPv4 avoids dead addresses."""
+    def lookup(host, port, family=0, *args, **kwargs):
+        return resolve(host, port, socket.AF_INET, *args, **kwargs)
+    return lookup
 
 
 def query(base, **params):
@@ -250,7 +259,8 @@ def parse_biomed(body):
             url = "https://doi.org/" + urllib.parse.quote(row["doi"], safe="/():;.-_")
         else:
             url = f"https://europepmc.org/article/{row.get('source', 'MED')}/{row.get('id', '')}"
-        title = re.sub(r"</?[a-zA-Z][^>]*>", "", row["title"])
+        # Titles arrive with tags either raw or HTML-escaped.
+        title = re.sub(r"</?[a-zA-Z][^>]*>", "", html.unescape(row["title"]))
         items.append({"id": row.get("id", url), "title": clean(title), "time": date + "T00:00:00Z",
                       "url": url, "note": clean(row.get("journalTitle") or "Europe PMC", 80)})
     return items
@@ -327,21 +337,19 @@ def fetch_biomed():
 
 
 OVERPASS_SERVERS = (
-    "https://overpass-api.de/api/interpreter",
     "https://lz4.overpass-api.de/api/interpreter",
-    "https://overpass.private.coffee/api/interpreter",
-    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass-api.de/api/interpreter",
 )
 
 
 def fetch_datacenters():
     ql = '[out:json][timeout:180];nwr["telecom"="data_center"];out center tags;'
     data = urllib.parse.urlencode({"data": ql}).encode()
-    # Public servers come and go, so try several. Parsing is inside the attempt
-    # because a server can answer 200 with an error message.
+    # The public servers are often at capacity: alternate and back off. Parsing is
+    # inside the attempt because a server can answer 200 with an error message.
     return first_success([
-        (0, lambda url=url: parse_datacenters(http_get(url, data=data, timeout=200)))
-        for url in OVERPASS_SERVERS
+        (delay, lambda url=url: parse_datacenters(http_get(url, data=data, timeout=240)))
+        for delay, url in zip((0, 10, 60, 60), OVERPASS_SERVERS * 2)
     ])
 
 
@@ -402,6 +410,7 @@ def main(argv=None):
     parser.add_argument("--out", default=str(ROOT / "site/data"))
     parser.add_argument("--previous-url", default=os.environ.get("PREVIOUS_URL", ""))
     args = parser.parse_args(argv)
+    socket.getaddrinfo = ipv4_only(socket.getaddrinfo)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     summary = {}

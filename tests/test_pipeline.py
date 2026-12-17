@@ -90,6 +90,8 @@ class Parsers(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["title"], "A biomarker where p<0.05")
         self.assertEqual(items[0]["url"], "https://doi.org/10.1/x")
+        rows["resultList"]["result"][0]["title"] = "A &lt;i&gt;k&lt;/i&gt;-mer pipeline"
+        self.assertEqual(fetch.parse_biomed(body(rows))[0]["title"], "A k-mer pipeline")
 
     def test_datacenters(self):
         data = {"elements": [{"type": "node", "id": 1, "lon": 8.1, "lat": 50.1, "tags": {"name": "DC1"}},
@@ -121,6 +123,13 @@ class Retries(unittest.TestCase):
             fetch.first_success([(0, boom), (0, boom)])
 
 
+class Network(unittest.TestCase):
+    def test_lookup_asks_for_ipv4_only(self):
+        seen = []
+        fetch.ipv4_only(lambda *a, **k: seen.append(a))("example.org", 443, 0, 1)
+        self.assertEqual(seen[0][:3], ("example.org", 443, fetch.socket.AF_INET))
+
+
 class Failures(unittest.TestCase):
     previous = {"ok": True, "fetched_at": "2026-12-17T11:00:00Z", "items": [{"id": "old"}]}
 
@@ -147,6 +156,7 @@ class Failures(unittest.TestCase):
         self.assertEqual(fetch.run_source("x", fresh, 6, False, self.previous, later)["items"], [{"id": "new"}])
 
     def test_main_end_to_end(self):
+        self.addCleanup(setattr, fetch.socket, "getaddrinfo", fetch.socket.getaddrinfo)
         sources = {"good": (lambda: [{"id": 1}], 0, False), "bad": (self.boom, 0, False)}
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(fetch, "SOURCES", sources), \
                 mock.patch.object(fetch.time, "sleep"):
