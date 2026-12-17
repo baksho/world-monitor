@@ -1,0 +1,63 @@
+name: Update and deploy
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Test
+        run: python -m unittest discover -s tests -v
+      - name: Find the published address
+        id: pages
+        uses: actions/configure-pages@v6
+      - name: Fetch data
+        run: python scripts/fetch.py
+        env:
+          PREVIOUS_URL: ${{ steps.pages.outputs.base_url }}/data
+      - name: Update daily history
+        run: |
+          if git ls-remote --exit-code --heads origin data >/dev/null; then
+            git fetch --depth=1 origin data
+            git worktree add -B data ../data FETCH_HEAD
+          else
+            git worktree add --detach ../data
+            git -C ../data checkout --orphan data
+            git -C ../data rm -rfq .
+          fi
+          state=$(python scripts/history.py site/data ../data/history.json)
+          if [ "$state" = "new-day" ]; then
+            git -C ../data add history.json
+            git -C ../data -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -qm "Daily summary $(date -u +%F)"
+            git -C ../data push origin data
+          fi
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - name: Deploy
+        id: deploy
+        uses: actions/deploy-pages@v5
