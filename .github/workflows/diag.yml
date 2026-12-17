@@ -1,0 +1,19 @@
+name: diag
+on:
+  push:
+    branches: [diag]
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - run: |
+          q='data=[out:json][timeout:180];nwr["telecom"="data_center"];out center tags;'
+          for h in overpass-api.de lz4.overpass-api.de overpass.private.coffee overpass.kumi.systems; do
+            echo "== $h"
+            curl -4 -sS -m 200 -A 'world-monitor/1.0 (+https://github.com/baksho/world-monitor)' \
+              -e https://github.com/baksho/world-monitor --data-urlencode "$q" \
+              -o out -w 'RESULT code=%{http_code} bytes=%{size_download} secs=%{time_total}\n' "https://$h/api/interpreter" || true
+            head -c 300 out 2>/dev/null; echo; rm -f out
+          done
