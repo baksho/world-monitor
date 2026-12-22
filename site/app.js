@@ -436,7 +436,9 @@ function makeSky(proj) {
   const R = proj.scale(), [cx, cy] = proj.translate(), l0 = center[0] * RAD, p0 = center[1] * RAD;
   const sp = Math.sin(p0), cp = Math.cos(p0);
   return (lon, lat, alt = 0) => {
-    const la = lat * RAD, dl = lon * RAD - l0, k = 1 + alt / 6371;
+    const la = lat * RAD, dl = lon * RAD - l0, e = alt / 6371;
+    // Low orbits are drawn about 2.2 times higher than true scale so they clear the globe's edge.
+    const k = 1 + (e < 0.35 ? e * 2.2 : 0.77 + (e - 0.35));
     const x = Math.cos(la) * Math.sin(dl), y = cp * Math.sin(la) - sp * Math.cos(la) * Math.cos(dl);
     const z = sp * Math.sin(la) + cp * Math.cos(la) * Math.cos(dl);
     // Hidden only while it is behind the globe's disc.
