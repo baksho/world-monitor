@@ -13,15 +13,6 @@
 <header>
   <h1>World Monitor</h1>
   <p id="status" role="status">Loading data…</p>
-  <div class="seg" role="group" aria-label="Time range">
-    <button data-days="1" aria-pressed="false">24h</button>
-    <button data-days="7" aria-pressed="true">7d</button>
-    <button data-days="30" aria-pressed="false">30d</button>
-  </div>
-  <div class="seg" role="group" aria-label="Projection">
-    <button data-view="2d" aria-pressed="true">2D</button>
-    <button data-view="3d" aria-pressed="false">3D</button>
-  </div>
 </header>
 <main>
   <aside id="left">
@@ -35,7 +26,21 @@
   <section id="mapwrap">
     <canvas id="map" tabindex="0" aria-label="World map. Drag or use arrow keys to move, plus and minus to zoom. All items are also listed in the panel."></canvas>
     <div id="tip" hidden></div>
+    <div class="mapctl" id="mapctl">
+      <div class="seg" role="group" aria-label="Time range">
+        <span class="pill" aria-hidden="true"></span>
+        <button data-days="1" aria-pressed="false" data-label="24h">24h</button>
+        <button data-days="7" aria-pressed="true" data-label="7d">7d</button>
+        <button data-days="30" aria-pressed="false" data-label="30d">30d</button>
+      </div>
+      <div class="seg" role="group" aria-label="Projection">
+        <span class="pill" aria-hidden="true"></span>
+        <button data-view="2d" aria-pressed="false" data-label="2D">2D</button>
+        <button data-view="3d" aria-pressed="true" data-label="3D">3D</button>
+      </div>
+    </div>
     <div class="zoom">
+      <button id="spin" aria-label="Turn the globe slowly" title="Slow spin" aria-pressed="true">&#8635;</button>
       <button id="zin" aria-label="Zoom in">+</button>
       <button id="zout" aria-label="Zoom out">−</button>
       <button id="reset" aria-label="Reset view">⟲</button>

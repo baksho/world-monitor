@@ -13,20 +13,33 @@ const NAMES = {
 };
 const LIVE_QUAKES = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_week.geojson";
 
-const state = { days: 7, view: "2d", tab: "events", data: {}, meta: null, selected: null };
+const state = { days: 7, view: "3d", tab: "events", data: {}, meta: null, selected: null };
 const canvas = document.getElementById("map");
 const ctx = canvas.getContext("2d");
 const tip = document.getElementById("tip");
 const $ = (id) => document.getElementById(id);
 
-let width = 0, height = 0, zoom = 1, center = [0, 0], frame = 0;
-let land = null, borders = null, coarse = null, centroids = new Map(), dots = [];
+let width = 0, height = 0, zoom = 1, center = [0, 20], frame = 0;
+let land = null, borders = null, coarse = null, coarseBorders = null, centroids = new Map(), dots = [];
 let movingUntil = 0, settle = 0;
+
+// Motion: the globe turns slowly when left alone, and every light sends out ripples.
+const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const motion = { spin: !REDUCED, ripples: !REDUCED, t: 0, last: 0, idleAt: 0, hovering: false };
+const SPIN_DEG_PER_S = 3.2, RIPPLE_S = 3.6, GLOW_MAX = 12;
+const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+// Push each colour away from grey so it still reads as its own colour under the glow.
+const vivid = (rgb) => { const m = (rgb[0] + rgb[1] + rgb[2]) / 3; return rgb.map((c) => Math.max(0, Math.min(255, Math.round(m + (c - m) * 1.4)))); };
+const LIGHT = Object.fromEntries(Object.entries(LAYERS).map(([k, l]) => [k, vivid(rgbOf(l.color)).join(",")]));
+// the bright centre of each light: the layer colour mixed toward white
+const CORE = Object.fromEntries(Object.entries(LAYERS).map(([k, l]) => [k, `rgb(${vivid(rgbOf(l.color)).map((c) => Math.round(c + (255 - c) * .12)).join(",")})`]));
+const phaseOf = (() => { const m = new Map(); return (id) => { let v = m.get(id); if (v == null) { let h = 7; for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 9973; v = (h % 997) / 997; m.set(id, v); } return v; }; })();
 
 const projection = () => {
   if (state.view === "3d") {
-    return d3.geoOrthographic().scale((Math.min(width, height) / 2 - 16) * zoom)
-      .rotate([-center[0], -center[1]]).translate([width / 2, height / 2]).clipAngle(90);
+    const top = $("mapctl").offsetHeight + 8; // keep the globe clear of the toggles
+    return d3.geoOrthographic().scale((Math.min(width, height - top) / 2 - 30) * zoom)
+      .rotate([-center[0], -center[1]]).translate([width / 2, (height + top) / 2]).clipAngle(90);
   }
   const base = d3.geoNaturalEarth1().fitExtent([[8, 8], [width - 8, height - 8]], { type: "Sphere" });
   const scale = base.scale() * zoom;
@@ -36,58 +49,151 @@ const projection = () => {
   return p.translate([width / 2, height - y]);
 };
 
+let baseCv = null, baseKey = "";
+function drawBase(g, proj, turning) {
+  const path = d3.geoPath(proj, g);
+  const fill = (shape, color) => { g.beginPath(); path(shape); g.fillStyle = color; g.fill(); };
+  const stroke = (shape, color, w) => { g.beginPath(); path(shape); g.strokeStyle = color; g.lineWidth = w; g.stroke(); };
+  const globe3d = state.view === "3d", R = proj.scale(), [gcx, gcy] = proj.translate();
+  if (globe3d) {
+    // A few faint stars in the sky behind the globe.
+    let seed = 12345;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < 170; i++) {
+      const sx = rnd() * width, sy = rnd() * height, sr = .3 + rnd() * .7, sa = .12 + rnd() * .45;
+      g.fillStyle = `rgba(200,225,255,${sa})`;
+      g.beginPath(); g.arc(sx, sy, sr, 0, 2 * Math.PI); g.fill();
+    }
+    // Atmosphere: a soft halo just outside the edge, drawn first so the globe sits in front of it.
+    const w = Math.min(R * .12, 26), halo = g.createRadialGradient(gcx, gcy, R, gcx, gcy, R + w);
+    halo.addColorStop(0, "rgba(94,200,255,.55)");
+    halo.addColorStop(.3, "rgba(56,150,255,.2)");
+    halo.addColorStop(1, "rgba(56,150,255,0)");
+    g.fillStyle = halo;
+    g.beginPath(); g.arc(gcx, gcy, R + w, 0, 2 * Math.PI); g.fill();
+  }
+  fill({ type: "Sphere" }, "#0f1a27");
+  stroke(d3.geoGraticule10(), "#1a2838", 0.5);
+  const moving = (performance.now() < movingUntil || turning) && coarse;
+  if (moving) { fill(coarse, "#25364a"); if (coarseBorders) stroke(coarseBorders, "#3b5069", 0.6); }
+  else if (land) { fill(land, "#25364a"); stroke(borders, "#3b5069", 0.6); }
+  if (LAYERS.night.on) fill(d3.geoCircle().center(antisolar(new Date())).radius(90)(), "rgba(0,0,0,.35)");
+  if (globe3d) {
+    // Light grazing the limb, and a bright rim with a glow.
+    const rim = g.createRadialGradient(gcx, gcy, R * .78, gcx, gcy, R);
+    rim.addColorStop(0, "rgba(94,200,255,0)");
+    rim.addColorStop(1, "rgba(94,200,255,.2)");
+    g.fillStyle = rim;
+    g.beginPath(); g.arc(gcx, gcy, R, 0, 2 * Math.PI); g.fill();
+    g.save();
+    g.shadowColor = "rgba(94,200,255,.9)"; g.shadowBlur = 14;
+    g.strokeStyle = "rgba(150,220,255,.85)"; g.lineWidth = 1.4;
+    g.beginPath(); g.arc(gcx, gcy, R, 0, 2 * Math.PI); g.stroke();
+    g.restore();
+  } else stroke({ type: "Sphere" }, "#35495f", 1);
+}
+
+// One soft glow per colour and size, drawn once and stamped for every light.
+const sprites = new Map();
+function glowSprite(key, radius, strength) {
+  const id = key + "|" + Math.round(radius * 2) + "|" + Math.round(strength * 100);
+  let c = sprites.get(id);
+  if (!c) {
+    const ratio = window.devicePixelRatio || 1, size = Math.ceil(radius * 2 * ratio);
+    c = document.createElement("canvas"); c.width = c.height = size;
+    const g = c.getContext("2d"), m = size / 2, grad = g.createRadialGradient(m, m, 0, m, m, m);
+    grad.addColorStop(0, `rgba(${LIGHT[key]},${.62 * strength})`);
+    grad.addColorStop(.35, `rgba(${LIGHT[key]},${.2 * strength})`);
+    grad.addColorStop(1, `rgba(${LIGHT[key]},0)`);
+    g.fillStyle = grad; g.fillRect(0, 0, size, size);
+    sprites.set(id, c);
+  }
+  return c;
+}
+
 function draw() {
   frame = 0;
   if (!width || !height) return;
   const proj = projection();
-  const path = d3.geoPath(proj, ctx);
   const ratio = window.devicePixelRatio || 1;
+  const turning = spinning();
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   ctx.clearRect(0, 0, width, height);
-
-  const fill = (shape, color) => { ctx.beginPath(); path(shape); ctx.fillStyle = color; ctx.fill(); };
-  const stroke = (shape, color, w) => { ctx.beginPath(); path(shape); ctx.strokeStyle = color; ctx.lineWidth = w; ctx.stroke(); };
-
-  fill({ type: "Sphere" }, "#0f1a27");
-  stroke(d3.geoGraticule10(), "#1a2838", 0.5);
-  const moving = performance.now() < movingUntil && coarse;
-  if (moving) fill(coarse, "#25364a");
-  else if (land) { fill(land, "#25364a"); stroke(borders, "#3b5069", 0.6); }
-  if (LAYERS.night.on) fill(d3.geoCircle().center(antisolar(new Date())).radius(90)(), "rgba(0,0,0,.35)");
-  stroke({ type: "Sphere" }, "#35495f", 1);
+  // The sky, globe, land and rim change only when the view does, so they are drawn once and reused
+  // while only the lights and their ripples move. While the globe turns they are redrawn each frame, from the light outline.
+  const key = [state.view, center[0], center[1], zoom, width, height, ratio, !!land, !!coarse, LAYERS.night.on, turning, performance.now() < movingUntil, Math.floor(Date.now() / 60000)].join("|");
+  if (key !== baseKey || !baseCv) {
+    if (!baseCv) baseCv = document.createElement("canvas");
+    if (baseCv.width !== canvas.width || baseCv.height !== canvas.height) { baseCv.width = canvas.width; baseCv.height = canvas.height; }
+    const g = baseCv.getContext("2d");
+    g.setTransform(ratio, 0, 0, ratio, 0, 0);
+    g.clearRect(0, 0, width, height);
+    drawBase(g, proj, turning);
+    baseKey = key;
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(baseCv, 0, 0);
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
 
   dots = [];
   const facing = (lonlat) => state.view === "2d" || d3.geoDistance(lonlat, center) < Math.PI / 2;
+  const lit = [];
+  const centres = new Path2D();
   for (const key of ["datacenters", "natural", "quakes", "outbreaks"]) {
     if (!LAYERS[key].on) continue;
-    const batch = key === "datacenters" ? new Path2D() : null;
     for (const item of visible(key)) {
       if (key === "natural" && item.track && item.track.length > 1) {
-        stroke({ type: "LineString", coordinates: item.track }, "rgba(255,180,84,.55)", 1.2);
+        ctx.beginPath(); d3.geoPath(proj, ctx)({ type: "LineString", coordinates: item.track });
+        ctx.strokeStyle = "rgba(255,180,84,.55)"; ctx.lineWidth = 1.2; ctx.stroke();
       }
+      let n = 0;
       for (const lonlat of places(key, item)) {
         if (!facing(lonlat)) continue;
         const [x, y] = proj(lonlat);
         if (x < -20 || y < -20 || x > width + 20 || y > height + 20) continue;
-        const r = key === "quakes" ? Math.max(2, (item.mag - 1.5) * 1.6)
-          : key === "datacenters" ? 1.8 : key === "outbreaks" ? 6 : 4.5;
-        if (batch) {
-          batch.rect(x - r, y - r, 2 * r, 2 * r);
-        } else {
-          ctx.beginPath();
-          ctx.arc(x, y, r, 0, 2 * Math.PI);
-          ctx.fillStyle = LAYERS[key].color + (key === "quakes" ? "99" : "d9");
-          ctx.fill();
-        }
-        dots.push({ x, y, r, key, item });
+        // Bigger earthquakes glow a little larger; the rest are one size.
+        const k = key === "quakes" ? Math.max(.8, Math.min(2, .8 + (item.mag - 2.5) * .3)) : 1;
+        if (key === "datacenters") { centres.rect(x - 1, y - 1, 2, 2); dots.push({ x, y, r: 1.8, key, item }); continue; }
+        lit.push([x, y, key, String(item.id ?? item.title) + ":" + n++, k]);
+        dots.push({ x, y, r: 4.5 * Math.sqrt(k), key, item });
       }
     }
-    if (batch) { ctx.fillStyle = LAYERS[key].color + "b0"; ctx.fill(batch); }
+  }
+  // Data centers are thousands of small points: plain squares, no glow.
+  ctx.fillStyle = CORE.datacenters; ctx.globalAlpha = .75; ctx.fill(centres); ctx.globalAlpha = 1;
+  // Night-time city lights: a soft glow that adds up where lights overlap, with a bright core.
+  // Zoomed out the lights are small and faint, so each one can still be told apart; zooming in lets them bloom.
+  const bloom = Math.max(0, Math.min(1, (zoom - 1) / 3)), GLOW_R = 9 + (GLOW_MAX - 9) * bloom, strength = .85 + .15 * bloom;
+  ctx.globalCompositeOperation = "lighter";
+  for (const [x, y, type, , k] of lit) {
+    const r = GLOW_R * k, sprite = glowSprite(type, r, strength);
+    ctx.drawImage(sprite, x - r, y - r, r * 2, r * 2);
+  }
+  if (motion.ripples) {
+    // Two rings per light, each starting at its own moment, spreading and fading.
+    ctx.lineWidth = 1;
+    const reach = 11 + 12 * bloom;
+    for (const [x, y, type, id, k] of lit) {
+      const base = motion.t / 1000 / RIPPLE_S + phaseOf(id);
+      for (let j = 0; j < 2; j++) {
+        const ph = (base + j / 2) % 1, e = 1 - Math.pow(1 - ph, 2);
+        ctx.strokeStyle = `rgba(${LIGHT[type]},${.55 * (1 - ph) * (1 - ph) * strength})`;
+        ctx.beginPath(); ctx.arc(x, y, (2.5 + reach * e) * Math.sqrt(k), 0, 2 * Math.PI); ctx.stroke();
+      }
+    }
+  }
+  ctx.globalCompositeOperation = "source-over";
+  for (const [x, y, type, id, k] of lit) {
+    const pulse = motion.ripples ? 1 + .14 * Math.sin(motion.t / 1000 * 2 * Math.PI / RIPPLE_S * 2 + phaseOf(id) * 6.283) : 1;
+    ctx.beginPath();
+    ctx.arc(x, y, 2.3 * pulse * Math.sqrt(k), 0, 2 * Math.PI);
+    ctx.fillStyle = CORE[type];
+    ctx.fill();
   }
   const sel = state.selected && dots.find((d) => d.item === state.selected);
   if (sel) {
     ctx.beginPath();
-    ctx.arc(sel.x, sel.y, sel.r + 5, 0, 2 * Math.PI);
+    ctx.arc(sel.x, sel.y, sel.r + 4, 0, 2 * Math.PI);
     ctx.strokeStyle = "#fff";
     ctx.lineWidth = 2;
     ctx.stroke();
@@ -96,8 +202,26 @@ function draw() {
 
 const redraw = () => { if (!frame) frame = requestAnimationFrame(draw); };
 
+// One steady loop: turns the globe when it is left alone and keeps the ripples going.
+const spinning = () => motion.spin && state.view === "3d" && zoom <= 2.2 && !state.selected
+  && !motion.hovering && performance.now() > motion.idleAt && !pointers.size;
+function loop(now) {
+  requestAnimationFrame(loop);
+  const dt = Math.min(now - (motion.last || now), 100);
+  motion.last = now;
+  if (document.hidden || !width) return;
+  const turn = spinning();
+  if (!turn && !motion.ripples) return;
+  motion.t = now;
+  if (turn) center = [((center[0] - SPIN_DEG_PER_S * dt / 1000 / Math.max(1, zoom) + 540) % 360) - 180, center[1]];
+  // At rest only the ripples change, so 30 frames a second is plenty.
+  if (turn || now - (loop.drawn || 0) > 32) { loop.drawn = now; if (!frame) draw(); }
+}
+requestAnimationFrame(loop);
+
 // Draw a lighter outline during drag and zoom, then the detailed one once still.
 function interact() {
+  motion.idleAt = performance.now() + 2500;
   movingUntil = performance.now() + 180;
   clearTimeout(settle);
   settle = setTimeout(redraw, 220);
@@ -133,22 +257,54 @@ function places(key, item) {
 
 // ---------- interaction ----------
 
-function move(dx, dy) {
+function shift(dx, dy) {
   const k = 180 / (Math.PI * projection().scale());
   const lon = ((center[0] - dx * k + 540) % 360) - 180;
   const lat = Math.max(-85, Math.min(85, center[1] + dy * k));
   center = [lon, lat];
+}
+function move(dx, dy) { shift(dx, dy); interact(); }
+
+// Zoom about a screen point: the place under the cursor stays under it while the globe turns.
+// With no point, or a point off the globe, it zooms about the middle of the view.
+function setZoom(z, at) {
+  const next = Math.max(0.7, Math.min(30, z));
+  let anchor = null;
+  if (at && next !== zoom) {
+    const g = projection().invert(at);
+    const back = g && isFinite(g[0]) && isFinite(g[1]) ? projection()(g) : null;
+    if (back && Math.hypot(back[0] - at[0], back[1] - at[1]) < 1.5) anchor = g;
+  }
+  zoom = next;
+  if (anchor) {
+    // Solve for the view centre that puts the anchor back under the cursor (Newton, numerical Jacobian).
+    const at0 = () => { const p = projection()(anchor); return p && isFinite(p[0]) && isFinite(p[1]) ? p : null; };
+    for (let i = 0; i < 12; i++) {
+      const p = at0();
+      if (!p) break;
+      const rx = at[0] - p[0], ry = at[1] - p[1];
+      if (Math.hypot(rx, ry) < 0.05) break;
+      const keep = center, h = 0.05;
+      center = [keep[0] + h, keep[1]]; const pa = at0();
+      center = [keep[0], keep[1] + h]; const pb = at0();
+      center = keep;
+      if (!pa || !pb) break;
+      const a11 = (pa[0] - p[0]) / h, a21 = (pa[1] - p[1]) / h, a12 = (pb[0] - p[0]) / h, a22 = (pb[1] - p[1]) / h;
+      const det = a11 * a22 - a12 * a21;
+      if (Math.abs(det) < 1e-9) break;
+      const dl = (rx * a22 - ry * a12) / det, dp = (a11 * ry - a21 * rx) / det;
+      center = [((keep[0] + dl + 540) % 360) - 180, Math.max(-85, Math.min(85, keep[1] + dp))];
+    }
+  }
   interact();
 }
-
-function setZoom(z) { zoom = Math.max(0.7, Math.min(14, z)); interact(); }
 
 const pointers = new Map();
 let pinch = 0, travelled = 0;
 const local = (e) => { const b = canvas.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
 const hit = ([x, y]) => {
   for (let i = dots.length - 1; i >= 0; i--) {
-    if (Math.hypot(dots[i].x - x, dots[i].y - y) <= Math.max(6, dots[i].r + 2)) return dots[i];
+    if (Math.hypot(dots[i].x - x, dots[i].y - y) <= Math.max(8, dots[i].r + 2)) return dots[i];
   }
   return null;
 };
@@ -162,13 +318,18 @@ canvas.addEventListener("pointerdown", (e) => {
 canvas.addEventListener("pointermove", (e) => {
   const now = local(e);
   const before = pointers.get(e.pointerId);
-  if (!before) return showTip(hit(now), now);
+  if (!before) {
+    const dot = hit(now);
+    canvas.style.cursor = dot ? "pointer" : "";
+    motion.hovering = !!dot;
+    return showTip(dot, now);
+  }
   pointers.set(e.pointerId, now);
   tip.hidden = true;
   if (pointers.size === 2) {
     const [a, b] = [...pointers.values()];
     const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-    if (pinch) setZoom(zoom * d / pinch);
+    if (pinch) setZoom(zoom * d / pinch, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
     pinch = d;
     travelled += 10;
   } else {
@@ -188,8 +349,8 @@ function release(e) {
 }
 canvas.addEventListener("pointerup", release);
 canvas.addEventListener("pointercancel", release);
-canvas.addEventListener("pointerleave", () => { tip.hidden = true; });
-canvas.addEventListener("wheel", (e) => { e.preventDefault(); setZoom(zoom * Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+canvas.addEventListener("pointerleave", () => { tip.hidden = true; motion.hovering = false; });
+canvas.addEventListener("wheel", (e) => { e.preventDefault(); setZoom(zoom * Math.exp(-e.deltaY * 0.0015), local(e)); }, { passive: false });
 canvas.addEventListener("keydown", (e) => {
   const step = 40;
   const actions = {
@@ -270,7 +431,7 @@ function renderFeed() {
       button.addEventListener("click", () => {
         state.selected = item;
         center = [where[0], Math.max(-85, Math.min(85, where[1]))];
-        zoom = Math.max(zoom, 2);
+        zoom = Math.max(zoom, 6);
         renderFeed();
         redraw();
       });
@@ -370,27 +531,71 @@ async function loadLiveQuakes() {
 
 // ---------- start ----------
 
+function goHome() {
+  zoom = 1;
+  center = [0, 20];
+  state.selected = null;
+  interact(); renderFeed();
+}
 for (const b of document.querySelectorAll("[data-days]")) {
   b.addEventListener("click", () => {
     state.days = +b.dataset.days;
     for (const o of document.querySelectorAll("[data-days]")) o.setAttribute("aria-pressed", o === b);
+    glide(b.parentElement, true);
     renderLayers(); renderFeed(); redraw();
   });
 }
 for (const b of document.querySelectorAll("[data-view]")) {
   b.addEventListener("click", () => {
     state.view = b.dataset.view;
-    zoom = 1;
     for (const o of document.querySelectorAll("[data-view]")) o.setAttribute("aria-pressed", o === b);
-    redraw();
+    glide(b.parentElement, true);
+    goHome();
   });
 }
+
+// "Tap pill glide": the edge facing the target runs ahead, the other one follows, so the
+// pill stretches, overshoots a little and settles. Progress of each edge per 1/30 s.
+const LEAD  = [0, .1, .31, .54, .75, .92, 1.03, 1.08, 1.09, 1.1, 1.09, 1.08, 1.06, 1.03, 1.01, 1, .99, .99, .99, 1, 1, 1, 1, 1, 1, 1, 1];
+const TRAIL = [0, .06, .15, .3, .43, .57, .7, .81, .86, .91, .97, 1.03, 1.05, 1.07, 1.08, 1.08, 1.07, 1.06, 1.055, 1.05, 1.04, 1.03, 1.02, 1.01, 1.005, 1, 1];
+const MAX_OVERSHOOT = 10; // px, so a long jump does not fly out of the track
+const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+function glide(seg, animate) {
+  const on = seg.querySelector('[aria-pressed="true"]');
+  const pill = seg.querySelector(".pill");
+  const hidden = pill.style.opacity === "0";
+  pill.style.opacity = on ? "1" : "0";
+  if (!on) return pill.getAnimations().forEach((a) => a.cancel());
+  // Read the position before cancelling, so a tap during a glide continues from there.
+  const from = { l: pill.offsetLeft, r: pill.offsetLeft + pill.offsetWidth };
+  const to = { l: on.offsetLeft, r: on.offsetLeft + on.offsetWidth };
+  pill.getAnimations().forEach((a) => a.cancel());
+  pill.style.left = to.l + "px";
+  pill.style.width = on.offsetWidth + "px";
+  if (!animate || hidden || calm.matches) return;
+  const right = to.l + to.r > from.l + from.r;
+  const edge = (a, b, p) => p <= 1 ? a + (b - a) * p : b + Math.sign(b - a) * Math.min(Math.abs(b - a) * (p - 1), MAX_OVERSHOOT);
+  const frames = LEAD.map((lead, i) => {
+    const l = edge(from.l, to.l, right ? TRAIL[i] : lead);
+    const r = edge(from.r, to.r, right ? lead : TRAIL[i]);
+    return { left: l + "px", width: r - l + "px" };
+  });
+  pill.animate(frames, { duration: (LEAD.length - 1) * 1000 / 30, easing: "linear" });
+}
+for (const seg of document.querySelectorAll(".seg")) new ResizeObserver(() => glide(seg, false)).observe(seg);
 for (const b of document.querySelectorAll("[data-tab]")) {
   b.addEventListener("click", () => { state.tab = b.dataset.tab; renderFeed(); });
 }
 $("zin").addEventListener("click", () => setZoom(zoom * 1.4));
 $("zout").addEventListener("click", () => setZoom(zoom / 1.4));
-$("reset").addEventListener("click", () => { zoom = 1; center = [0, 0]; state.selected = null; renderFeed(); redraw(); });
+$("reset").addEventListener("click", goHome);
+$("spin").addEventListener("click", () => {
+  motion.spin = !motion.spin;
+  $("spin").setAttribute("aria-pressed", String(motion.spin));
+  redraw();
+});
+$("spin").setAttribute("aria-pressed", String(motion.spin));
 
 new ResizeObserver(([entry]) => {
   const ratio = window.devicePixelRatio || 1;
@@ -401,7 +606,11 @@ new ResizeObserver(([entry]) => {
   redraw();
 }).observe($("mapwrap"));
 
-getJSON("vendor/countries-110m.json").then((t) => { coarse = topojson.merge(t, t.objects.countries.geometries); }).catch(() => {});
+getJSON("vendor/countries-110m.json").then((t) => {
+  coarse = topojson.merge(t, t.objects.countries.geometries);
+  coarseBorders = topojson.mesh(t, t.objects.countries, (a, b) => a !== b);
+  redraw();
+}).catch(() => {});
 
 getJSON("vendor/countries-50m.json").then((topology) => {
   const countries = topology.objects.countries;
