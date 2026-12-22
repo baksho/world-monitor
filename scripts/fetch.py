@@ -538,7 +538,10 @@ def fetch_gdacs():
 
 
 def fetch_hotspots():
-    url = "https://firms.modaps.eosdis.nasa.gov/data/active_fire/suomi-npp-viirs-c2/csv/SUOMI_VIIRS_C2_Global_24h.csv"
+    # The keyless global file has come back header-only; a free FIRMS MAP_KEY (repo secret) uses the area API.
+    key = os.environ.get("FIRMS_MAP_KEY", "").strip()
+    url = (f"https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/VIIRS_SNPP_NRT/world/1" if key
+           else "https://firms.modaps.eosdis.nasa.gov/data/active_fire/suomi-npp-viirs-c2/csv/SUOMI_VIIRS_C2_Global_24h.csv")
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(request, timeout=120) as response:
         return parse_hotspots(io.TextIOWrapper(response, encoding="utf-8", newline=""))

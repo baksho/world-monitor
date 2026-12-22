@@ -37,6 +37,7 @@ jobs:
         run: python scripts/fetch.py
         env:
           PREVIOUS_URL: ${{ steps.pages.outputs.base_url }}/data
+          FIRMS_MAP_KEY: ${{ secrets.FIRMS_MAP_KEY }}
       - name: Update daily history
         run: |
           if git ls-remote --exit-code --heads origin data >/dev/null; then
