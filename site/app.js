@@ -39,7 +39,7 @@ const projection = () => {
   if (state.view === "3d") {
     const top = $("mapctl").offsetHeight + 8; // keep the globe clear of the toggles
     return d3.geoOrthographic().scale((Math.min(width, height - top) / 2 - 30) * zoom)
-      .rotate([-center[0], -center[1]]).translate([width / 2, (height + top) / 2]).clipAngle(90);
+      .rotate([-center[0], -center[1]]).translate([width / 2, height / 2]).clipAngle(90);
   }
   const base = d3.geoNaturalEarth1().fitExtent([[8, 8], [width - 8, height - 8]], { type: "Sphere" });
   const scale = base.scale() * zoom;
@@ -325,7 +325,7 @@ canvas.addEventListener("pointermove", (e) => {
     return showTip(dot, now);
   }
   pointers.set(e.pointerId, now);
-  tip.hidden = true;
+  hideTip();
   if (pointers.size === 2) {
     const [a, b] = [...pointers.values()];
     const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -349,7 +349,7 @@ function release(e) {
 }
 canvas.addEventListener("pointerup", release);
 canvas.addEventListener("pointercancel", release);
-canvas.addEventListener("pointerleave", () => { tip.hidden = true; motion.hovering = false; });
+canvas.addEventListener("pointerleave", () => { hideTipSoon(); if (!tip.matches(":hover")) motion.hovering = false; });
 canvas.addEventListener("wheel", (e) => { e.preventDefault(); setZoom(zoom * Math.exp(-e.deltaY * 0.0015), local(e)); }, { passive: false });
 canvas.addEventListener("keydown", (e) => {
   const step = 40;
@@ -361,12 +361,31 @@ canvas.addEventListener("keydown", (e) => {
   if (actions[e.key]) { e.preventDefault(); actions[e.key](); }
 });
 
+// Hover card: stays open while the pointer is on it, so its link can be clicked.
+let tipTimer = 0, tipItem = null;
+function hideTip() { clearTimeout(tipTimer); tip.hidden = true; tipItem = null; }
+function hideTipSoon() { clearTimeout(tipTimer); tipTimer = setTimeout(() => { if (!tip.matches(":hover")) hideTip(); }, 300); }
+tip.addEventListener("pointerenter", () => { clearTimeout(tipTimer); motion.hovering = true; });
+tip.addEventListener("pointerleave", () => { motion.hovering = false; hideTipSoon(); });
 function showTip(dot, [x, y]) {
-  if (!dot) { tip.hidden = true; return; }
-  tip.textContent = dot.item.title;
+  if (!dot) { hideTipSoon(); return; }
+  clearTimeout(tipTimer);
+  const { key, item } = dot;
+  if (tipItem !== item) {
+    tipItem = item;
+    const kids = [el("strong", item.title)];
+    const meta = [NAMES[key] || "Data center", item.note || item.category, item.time && ago(item.time)].filter(Boolean).join(" · ");
+    kids.push(el("div", meta, { class: "meta" }));
+    if (item.url && /^https?:\/\//.test(item.url)) {
+      kids.push(el("a", "Open source \u2197", { href: item.url, target: "_blank", rel: "noopener noreferrer" }));
+    }
+    tip.replaceChildren(...kids);
+  }
   tip.hidden = false;
-  tip.style.left = Math.max(0, Math.min(x + 12, width - tip.offsetWidth - 4)) + "px";
-  tip.style.top = Math.max(0, Math.min(y + 12, height - tip.offsetHeight - 4)) + "px";
+  // Placed right beside the dot, so the pointer can move onto the card without a gap.
+  const gap = dot.r + 3, w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.left = Math.max(0, x + gap + w > width - 4 ? x - gap - w : x + gap) + "px";
+  tip.style.top = Math.max(0, Math.min(y - 10, height - h - 4)) + "px";
 }
 
 // ---------- panels ----------

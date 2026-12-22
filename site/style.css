@@ -21,7 +21,10 @@ canvas:active { cursor: grabbing; }
 .zoom { position: absolute; right: 10px; bottom: 10px; display: flex; flex-direction: column; }
 .zoom button { width: 30px; height: 30px; padding: 0; }
 .zoom #spin[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
-#tip { position: absolute; max-width: 260px; padding: 6px 9px; background: #000d; border: 1px solid var(--line); pointer-events: none; }
+#tip { position: absolute; z-index: 3; max-width: 280px; padding: 7px 10px; background: #0b1017f2; border: 1px solid #35495f; border-radius: 8px; box-shadow: 0 4px 16px #0008; }
+#tip[hidden] { display: none; }
+#tip .meta { color: var(--dim); font-size: 11px; margin: 2px 0 4px; }
+#tip a { color: var(--accent); font-size: 12px; }
 label.layer { display: flex; align-items: center; gap: 7px; padding: 3px 0; cursor: pointer; }
 label.layer .dot { width: 9px; height: 9px; border-radius: 50%; }
 label.layer .n { margin-left: auto; color: var(--dim); font-variant-numeric: tabular-nums; }
