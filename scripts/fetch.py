@@ -543,8 +543,12 @@ def fetch_hotspots():
     url = (f"https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/VIIRS_SNPP_NRT/world/1" if key
            else "https://firms.modaps.eosdis.nasa.gov/data/active_fire/suomi-npp-viirs-c2/csv/SUOMI_VIIRS_C2_Global_24h.csv")
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=120) as response:
-        return parse_hotspots(io.TextIOWrapper(response, encoding="utf-8", newline=""))
+    with urllib.request.urlopen(request, timeout=180) as response:
+        body = response.read().decode("utf-8", "replace")
+    items = parse_hotspots(io.StringIO(body, newline=""))
+    if not items:  # say what came back (never the key), so a bad key or a limit is visible on the page
+        raise ValueError(f"FIRMS returned {len(body)} bytes: " + " ".join(body[:160].replace(key, "***" if key else "").split()))
+    return items
 
 
 def fetch_aircraft():
