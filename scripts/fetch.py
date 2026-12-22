@@ -290,7 +290,7 @@ def parse_datacenters(body):
 
 
 # ---- satellites (CelesTrak GP data, orbit elements in OMM JSON)
-SAT_GROUPS = ("stations", "weather", "science", "resource", "gps-ops", "galileo", "glo-ops", "beidou", "starlink")
+SAT_GROUPS = ("stations", "weather", "science", "resource", "gps-ops", "galileo", "glo-ops", "beidou", "geo", "starlink")
 # Modules that sit at the same place as the station they belong to; one marker each is enough.
 STATION_MODULES = {"POISK", "ISS (NAUKA)", "CSS (WENTIAN)", "CSS (MENGTIAN)"}
 SAT_FIELDS = (("m", "MEAN_MOTION"), ("c", "ECCENTRICITY"), ("i", "INCLINATION"), ("r", "RA_OF_ASC_NODE"),

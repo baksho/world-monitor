@@ -8,10 +8,11 @@ const LAYERS = {
   volcanoes:   { label: "Volcanic eruptions", color: "#ff5fa2", on: true, src: "gdacs", pick: (i) => i.type === "VO" },
   wildfires:   { label: "Wildfire alerts", color: "#ffd23f", on: true, src: "gdacs", pick: (i) => i.type === "WF" },
   hotspots:    { label: "Fire hotspots", color: "#ff4d2e", on: false },
-  stations:    { src: "satellites", label: "Space stations", color: "#e8f1ff", on: true, sat: true, group: "Space" },
+  stations:    { src: "satellites", label: "Stations and Hubble", color: "#e8f1ff", on: true, sat: true, group: "Space" },
   satsci:      { src: "satellites", label: "Weather and science", color: "#7bd88f", on: false, sat: true },
   nav:         { src: "satellites", label: "Navigation (GPS etc.)", color: "#8fb4ff", on: false, sat: true },
   starlink:    { src: "satellites", label: "Starlink", color: "#aab6c6", on: false, sat: true },
+  geo:         { src: "satellites", label: "Geostationary belt", color: "#d2a8ff", on: false, sat: true },
   aurora:      { src: "spaceweather", label: "Aurora forecast", color: "#5be37d", on: true },
   aircraft:    { label: "Aircraft (snapshot)", color: "#d0d8e2", on: false, group: "Traffic and infrastructure" },
   datacenters: { label: "Data centers", color: "#5ec8ff", on: false },
@@ -26,9 +27,9 @@ const srcOf = (key) => LAYERS[key]?.src || key;
 const srcName = (key) => NAMES[srcOf(key)] || "";
 // CelesTrak group -> map layer
 const SATCAT = { stations: "stations", weather: "satsci", science: "satsci", resource: "satsci",
-  "gps-ops": "nav", galileo: "nav", "glo-ops": "nav", beidou: "nav", starlink: "starlink" };
+  "gps-ops": "nav", galileo: "nav", "glo-ops": "nav", beidou: "nav", geo: "geo", starlink: "starlink" };
 const GROUP_LABEL = { stations: "Space station", weather: "Weather satellite", science: "Science satellite",
-  resource: "Earth observation", "gps-ops": "GPS", galileo: "Galileo", "glo-ops": "GLONASS", beidou: "BeiDou", starlink: "Starlink" };
+  resource: "Earth observation", "gps-ops": "GPS", galileo: "Galileo", "glo-ops": "GLONASS", beidou: "BeiDou", geo: "Geostationary", starlink: "Starlink" };
 const EVENT_KEYS = ["quakes", "natural", "outbreaks", "storms", "volcanoes"];
 const LIVE_QUAKES = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_week.geojson";
 
@@ -57,7 +58,9 @@ const phaseOf = (() => { const m = new Map(); return (id) => { let v = m.get(id)
 const projection = () => {
   if (state.view === "3d") {
     const top = $("mapctl").offsetHeight + 8; // keep the globe clear of the toggles
-    return d3.geoOrthographic().scale((Math.min(width, height - top) / 2 - 30) * zoom)
+    // The globe is drawn smaller to leave room for the orbits above it; the high belts need more room.
+    const room = 1 + (LAYERS.nav.on || LAYERS.geo.on ? .4 : .2);
+    return d3.geoOrthographic().scale((Math.min(width, height - top) / 2 - 30) / room * zoom)
       .rotate([-center[0], -center[1]]).translate([width / 2, height / 2]).clipAngle(90);
   }
   const base = d3.geoNaturalEarth1().fitExtent([[8, 8], [width - 8, height - 8]], { type: "Sphere" });
@@ -152,7 +155,7 @@ function draw() {
   ctx.clearRect(0, 0, width, height);
   // The sky, globe, land and rim change only when the view does, so they are drawn once and reused
   // while only the lights and their ripples move. While the globe turns they are redrawn each frame, from the light outline.
-  const key = [state.view, center[0], center[1], zoom, width, height, ratio, !!land, !!coarse, LAYERS.night.on, LAYERS.aurora.on, state.data.spaceweather?.fetched_at, turning, performance.now() < movingUntil, Math.floor(Date.now() / 60000)].join("|");
+  const key = [state.view, center[0], center[1], zoom, width, height, ratio, !!land, !!coarse, LAYERS.night.on, LAYERS.aurora.on, LAYERS.nav.on || LAYERS.geo.on, state.data.spaceweather?.fetched_at, turning, performance.now() < movingUntil, Math.floor(Date.now() / 60000)].join("|");
   if (key !== baseKey || !baseCv) {
     if (!baseCv) baseCv = document.createElement("canvas");
     if (baseCv.width !== canvas.width || baseCv.height !== canvas.height) { baseCv.width = canvas.width; baseCv.height = canvas.height; }
@@ -191,8 +194,8 @@ function draw() {
     }
   }
   if (LAYERS.aircraft.on) squares("aircraft", aircraftNow(), 1.8, .8, (e) => sky(e.lon, e.lat, 10));
-  for (const key of ["starlink", "nav", "satsci"]) {
-    if (LAYERS[key].on) squares(key, sats.by[key].filter((e) => isFinite(e.lon)), key === "starlink" ? 1.7 : 2.6, key === "starlink" ? .7 : .95, (e) => sky(e.lon, e.lat, e.alt));
+  for (const key of ["starlink", "geo", "nav", "satsci"]) {
+    if (LAYERS[key].on) squares(key, sats.by[key].filter((e) => isFinite(e.lon)), key === "starlink" ? 1.7 : key === "geo" ? 2.2 : 2.6, key === "starlink" ? .7 : .95, (e) => sky(e.lon, e.lat, e.alt));
   }
   // Events: a glowing light each, bigger earthquakes a little larger.
   for (const key of ["wildfires", "natural", "storms", "volcanoes", "quakes", "outbreaks"]) {
@@ -254,8 +257,8 @@ function draw() {
 }
 
 
-// ISS and Tiangong get a path and a small station; the visiting spacecraft are plain dots.
-const MAJOR = { "ISS (ZARYA)": "ISS", "CSS (TIANHE)": "Tiangong" };
+// ISS, Tiangong and Hubble get a path and a small spacecraft; the visiting spacecraft are plain dots.
+const MAJOR = { "ISS (ZARYA)": "ISS", "CSS (TIANHE)": "Tiangong", HST: "Hubble" };
 function drawStations(sky) {
   const ms = Date.now();
   ctx.save();
@@ -273,7 +276,7 @@ function drawStations(sky) {
     // The part in front of the globe is brighter than the part behind it.
     ctx.lineWidth = .9; ctx.lineCap = "round";
     for (const front of [false, true]) {
-      ctx.strokeStyle = front ? "rgba(190,230,255,.5)" : "rgba(190,230,255,.2)";
+      ctx.strokeStyle = label === "Hubble" ? (front ? "rgba(190,255,210,.5)" : "rgba(190,255,210,.2)") : (front ? "rgba(190,230,255,.5)" : "rgba(190,230,255,.2)");
       ctx.beginPath();
       let prev = null;
       for (const p of pts) {
@@ -289,9 +292,20 @@ function drawStations(sky) {
     const glow = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 16);
     glow.addColorStop(0, "rgba(190,230,255,.35)"); glow.addColorStop(1, "rgba(160,220,255,0)");
     ctx.fillStyle = glow; ctx.fillRect(p.x - 16, p.y - 16, 32, 32);
-    // A little station: a body along the direction of travel, a truss across it, and two pairs of solar wings.
     ctx.save();
     ctx.translate(p.x, p.y); ctx.rotate(ang);
+    if (label === "Hubble") {        // a tube with two wings across it
+      ctx.fillStyle = "#cfd8dc"; ctx.fillRect(-5, -1.8, 10, 3.6);
+      ctx.fillStyle = "#2f2f33"; ctx.fillRect(3.4, -1.8, 1.6, 3.6);
+      ctx.fillStyle = "#4a90d9"; ctx.strokeStyle = "#cfe3f7"; ctx.lineWidth = .4;
+      for (const sy of [-1, 1]) { const y0 = sy > 0 ? 1.8 : -7.4; ctx.fillRect(-1.4, y0, 2.8, 5.6); ctx.strokeRect(-1.4, y0, 2.8, 5.6); }
+      ctx.restore();
+      ctx.fillStyle = "rgba(220,255,230,.9)"; ctx.font = "10px ui-monospace, Menlo, Consolas, monospace";
+      ctx.fillText(label, p.x + 11, p.y - 9);
+      dots.push({ x: p.x, y: p.y, r: 8, key: "stations", item: s });
+      continue;
+    }
+    // A little station: a body along the direction of travel, a truss across it, and two pairs of solar wings.
     ctx.fillStyle = "#e8eef5"; ctx.fillRect(-5, -1.2, 10, 2.4);
     ctx.fillStyle = "#b8c4d2"; ctx.fillRect(-1.2, -8, 2.4, 16);
     ctx.fillStyle = "#4a90d9"; ctx.strokeStyle = "#cfe3f7"; ctx.lineWidth = .4;
@@ -371,7 +385,7 @@ function places(key, item) {
 // ---------- satellites and aircraft ----------
 
 const RAD = Math.PI / 180;
-const sats = { all: [], by: { stations: [], satsci: [], nav: [], starlink: [] }, cursor: {}, doc: null };
+const sats = { all: [], by: { stations: [], satsci: [], nav: [], geo: [], starlink: [] }, cursor: {}, doc: null };
 const ommOf = (it) => ({ NORAD_CAT_ID: it.id, EPOCH: it.e, MEAN_MOTION: it.m, ECCENTRICITY: it.c, INCLINATION: it.i,
   RA_OF_ASC_NODE: it.r, ARG_OF_PERICENTER: it.a, MEAN_ANOMALY: it.o, BSTAR: it.b, MEAN_MOTION_DOT: it.d, MEAN_MOTION_DDOT: it.dd });
 
@@ -381,7 +395,7 @@ function initSats() {
   sats.doc = doc;
   for (const k of Object.keys(sats.by)) sats.by[k] = [];
   for (const it of doc.items) {
-    const layer = SATCAT[it.g];
+    const layer = it.n === "HST" ? "stations" : SATCAT[it.g]; // Hubble rides with the stations
     if (layer) sats.by[layer].push({ it, rec: null, lon: NaN, lat: NaN, alt: 0, vel: 0, track: null, trackAt: 0 });
   }
 }
@@ -430,15 +444,25 @@ function trackOf(s, ms) {
   return pts;
 }
 
+// How far above the surface an orbit is drawn, as a fraction of the globe's radius. Not to scale: real heights run
+// from 400 km to 36,000 km, so they are placed on a log scale between a few fixed marks to keep every belt on screen.
+const SKY_MARKS = [[300, .11], [420, .14], [700, .18], [2000, .22], [20200, .31], [35786, .4]];
+function skyHeight(alt) {
+  if (alt <= SKY_MARKS[0][0]) return SKY_MARKS[0][1] * Math.max(alt, 0) / SKY_MARKS[0][0];
+  for (let i = 1; i < SKY_MARKS.length; i++) {
+    const [a0, h0] = SKY_MARKS[i - 1], [a1, h1] = SKY_MARKS[i];
+    if (alt <= a1) return h0 + (h1 - h0) * Math.log(alt / a0) / Math.log(a1 / a0);
+  }
+  return SKY_MARKS.at(-1)[1] + .1 * Math.log(alt / 35786); // beyond geostationary
+}
+
 // A point above the surface as a screen position. On the globe it is pushed out from the centre by its height.
 function makeSky(proj) {
   if (state.view === "2d") return (lon, lat) => { const p = proj([lon, lat]); return p ? { x: p[0], y: p[1], seen: true, front: true } : null; };
   const R = proj.scale(), [cx, cy] = proj.translate(), l0 = center[0] * RAD, p0 = center[1] * RAD;
   const sp = Math.sin(p0), cp = Math.cos(p0);
   return (lon, lat, alt = 0) => {
-    const la = lat * RAD, dl = lon * RAD - l0, e = alt / 6371;
-    // Low orbits are drawn about 2.2 times higher than true scale so they clear the globe's edge.
-    const k = 1 + (e < 0.35 ? e * 2.2 : 0.77 + (e - 0.35));
+    const la = lat * RAD, dl = lon * RAD - l0, k = 1 + skyHeight(alt);
     const x = Math.cos(la) * Math.sin(dl), y = cp * Math.sin(la) - sp * Math.cos(la) * Math.cos(dl);
     const z = sp * Math.sin(la) + cp * Math.cos(la) * Math.cos(dl);
     // Hidden only while it is behind the globe's disc.
