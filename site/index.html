@@ -29,30 +29,30 @@
     <div class="mapctl" id="mapctl">
       <div class="seg" role="group" aria-label="Time range">
         <span class="pill" aria-hidden="true"></span>
-        <button data-days="1" aria-pressed="false" data-label="24h">24h</button>
-        <button data-days="7" aria-pressed="true" data-label="7d">7d</button>
-        <button data-days="30" aria-pressed="false" data-label="30d">30d</button>
+        <button title="Show the last 24 hours"  aria-pressed="false" data-label="24h">24h</button>
+        <button title="Show the last 7 days"  aria-pressed="true" data-label="7d">7d</button>
+        <button title="Show the last 30 days"  aria-pressed="false" data-label="30d">30d</button>
       </div>
       <div class="seg" role="group" aria-label="Projection">
         <span class="pill" aria-hidden="true"></span>
-        <button data-view="2d" aria-pressed="false" data-label="2D">2D</button>
-        <button data-view="3d" aria-pressed="true" data-label="3D">3D</button>
+        <button title="Flat world map"  aria-pressed="false" data-label="2D">2D</button>
+        <button title="Rotating globe"  aria-pressed="true" data-label="3D">3D</button>
       </div>
     </div>
     <div class="zoom">
       <button id="spin" aria-label="Turn the globe slowly" title="Slow spin" aria-pressed="true">&#8635;</button>
-      <button id="zin" aria-label="Zoom in">+</button>
-      <button id="zout" aria-label="Zoom out">−</button>
-      <button id="reset" aria-label="Reset view">⟲</button>
+      <button title="Zoom in"  aria-label="Zoom in">+</button>
+      <button title="Zoom out"  aria-label="Zoom out">−</button>
+      <button title="Reset the view"  aria-label="Reset view">⟲</button>
     </div>
   </section>
   <aside id="right">
     <div class="tabs" role="group" aria-label="Feed">
-      <button data-tab="events" aria-pressed="true">Events</button>
-      <button data-tab="space" aria-pressed="false">Space</button>
-      <button data-tab="headlines" aria-pressed="false">News</button>
-      <button data-tab="tech" aria-pressed="false">Tech</button>
-      <button data-tab="research" aria-pressed="false">Research</button>
+      <button title="Latest earthquakes, disasters and outbreaks (USGS, NASA, WHO, GDACS)"  aria-pressed="true">Events</button>
+      <button title="Space stations and space weather (CelesTrak, NOAA SWPC)"  aria-pressed="false">Space</button>
+      <button title="World news headlines (GDELT)"  aria-pressed="false">News</button>
+      <button title="Top tech stories (Hacker News)"  aria-pressed="false">Tech</button>
+      <button title="Latest papers (arXiv, Europe PMC)"  aria-pressed="false">Research</button>
     </div>
     <ol id="feed"></ol>
   </aside>

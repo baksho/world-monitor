@@ -745,6 +745,29 @@ function layerCount(key) {
   return key === "night" || key === "aurora" ? null : visible(key).length;
 }
 
+const LAYER_INFO = {
+  quakes: "Earthquakes of magnitude 2.5 and above, from the USGS feed.",
+  natural: "Open natural events such as storms, floods, volcanoes and wildfires, tracked by NASA.",
+  outbreaks: "Disease outbreak news published by the World Health Organization.",
+  storms: "Tropical cyclones from the Global Disaster Alert and Coordination System.",
+  volcanoes: "Volcanic eruption alerts from the Global Disaster Alert and Coordination System.",
+  wildfires: "Large wildfire alerts from the Global Disaster Alert and Coordination System.",
+  hotspots: "Heat detections from satellites, grouped into grid cells. Each is a likely fire, not a confirmed one.",
+  stations: "The ISS, Tiangong and the Hubble Space Telescope, with their orbits. Orbit heights are not to scale.",
+  satsci: "Weather, science and Earth observation satellites.",
+  nav: "GPS, Galileo, GLONASS and BeiDou navigation satellites.",
+  starlink: "The Starlink constellation. Positions are calculated in your browser from orbital elements.",
+  geo: "Satellites in geostationary orbit, about 36,000 km up, which stay over one spot on Earth.",
+  aurora: "Where the aurora may be visible, from the NOAA Ovation forecast.",
+  aircraft: "Hourly snapshot from OpenSky. Planes are moved along their heading, so positions are estimates, not live.",
+  datacenters: "Data center locations mapped by volunteers. Coverage is uneven, so this is not a full list.",
+  night: "The night side of the Earth, calculated from the current position of the sun. No external source.",
+};
+function layerTip(key) {
+  const src = srcName(key);
+  return (LAYER_INFO[key] || "") + (src ? `\nSource: ${src}` : "");
+}
+
 function renderLayers() {
   const box = $("layers");
   let group = null;
@@ -762,9 +785,9 @@ function renderLayers() {
     label.append(input, dot, el("span", layer.label));
     const count = layerCount(key);
     const stale = key === "aircraft" && count === 0 && state.data.aircraft?.items?.length;
-    if (stale) label.title = "The aircraft snapshot is more than two hours old, so the planes are hidden until the next update.";
+    label.title = layerTip(key);
+    if (stale) label.title = "The aircraft snapshot is more than two hours old, so the planes are hidden until the next update.\nSource: OpenSky";
     if (count != null) label.append(el("span", stale ? "old data" : count.toLocaleString("en"), { class: "n" }));
-    if (key === "aircraft") label.title = label.title || "Hourly snapshot from OpenSky. Planes are moved along their heading, so positions are estimates, not live.";
     const head = layer.group && layer.group !== group ? [el("h3", layer.group)] : [];
     group = layer.group || group;
     return [...head, label];
@@ -848,6 +871,7 @@ function renderSources() {
     const li = el("li");
     const note = !doc ? "no data" : doc.live ? "live" : doc.ok ? ago(doc.fetched_at)
       : doc.fetched_at ? "stale, " + ago(doc.fetched_at) : "failed";
+    li.title = `${name}: ${!doc ? "no data" : doc.ok ? "loaded " + ago(doc.fetched_at) : doc.error || "unavailable"}`;
     li.append(el("span", name), el("span", note, doc?.ok ? {} : { class: "bad", title: doc?.error || "" }));
     return li;
   }));
