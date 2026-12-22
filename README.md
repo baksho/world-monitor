@@ -35,6 +35,10 @@ python -m http.server -d site 8000
 
 ## Sources
 
-USGS, NASA EONET, WHO Disease Outbreak News, GDELT, arXiv, Hacker News (Algolia),
-Europe PMC, OpenStreetMap contributors (ODbL), Natural Earth via `world-atlas`.
+USGS, NASA EONET, WHO Disease Outbreak News, GDACS (cyclones, volcanoes, wildfire alerts),
+NASA FIRMS (24 h fire hotspots, gathered into half-degree cells), CelesTrak (satellite orbit
+elements; positions are computed in the browser with SGP4), NOAA SWPC (Kp, scales, flares, aurora),
+OpenSky (hourly aircraft snapshot, moved along each heading in the browser, so positions are estimates),
+GDELT, arXiv, Hacker News (Algolia), Europe PMC, OpenStreetMap contributors (ODbL),
+Natural Earth via `world-atlas`. Ships are not included: there is no free, keyless worldwide feed.
 Vendored libraries and their licences are in `site/vendor/`.

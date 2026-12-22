@@ -1,16 +1,35 @@
 "use strict";
 
 const LAYERS = {
-  quakes:      { label: "Earthquakes (M2.5+)", color: "#ff6b5e", on: true, timed: true },
+  quakes:      { label: "Earthquakes (M2.5+)", color: "#ff6b5e", on: true, timed: true, group: "Hazards" },
   natural:     { label: "Natural events (open)", color: "#ffb454", on: true, timed: false },
   outbreaks:   { label: "Outbreak reports", color: "#c68cff", on: true, timed: true },
-  datacenters: { label: "Data centers", color: "#5ec8ff", on: false, timed: false },
-  night:       { label: "Day / night", color: "#46576b", on: true },
+  storms:      { label: "Cyclones", color: "#4fd1c5", on: true, src: "gdacs", pick: (i) => i.type === "TC" },
+  volcanoes:   { label: "Volcanic eruptions", color: "#ff5fa2", on: true, src: "gdacs", pick: (i) => i.type === "VO" },
+  wildfires:   { label: "Wildfire alerts", color: "#ffd23f", on: true, src: "gdacs", pick: (i) => i.type === "WF" },
+  hotspots:    { label: "Fire hotspots", color: "#ff4d2e", on: false },
+  stations:    { src: "satellites", label: "Space stations", color: "#e8f1ff", on: true, sat: true, group: "Space" },
+  satsci:      { src: "satellites", label: "Weather and science", color: "#7bd88f", on: false, sat: true },
+  nav:         { src: "satellites", label: "Navigation (GPS etc.)", color: "#8fb4ff", on: false, sat: true },
+  starlink:    { src: "satellites", label: "Starlink", color: "#aab6c6", on: false, sat: true },
+  aurora:      { src: "spaceweather", label: "Aurora forecast", color: "#5be37d", on: true },
+  aircraft:    { label: "Aircraft (snapshot)", color: "#d0d8e2", on: false, group: "Traffic and infrastructure" },
+  datacenters: { label: "Data centers", color: "#5ec8ff", on: false },
+  night:       { label: "Day / night", color: "#46576b", on: true, group: "Display" },
 };
 const NAMES = {
-  quakes: "USGS", natural: "NASA EONET", outbreaks: "WHO", headlines: "GDELT",
+  quakes: "USGS", natural: "NASA EONET", outbreaks: "WHO", gdacs: "GDACS", headlines: "GDELT",
   arxiv: "arXiv", tech: "Hacker News", biomed: "Europe PMC", datacenters: "OpenStreetMap",
+  satellites: "CelesTrak", spaceweather: "NOAA SWPC", hotspots: "NASA FIRMS", aircraft: "OpenSky",
 };
+const srcOf = (key) => LAYERS[key]?.src || key;
+const srcName = (key) => NAMES[srcOf(key)] || "";
+// CelesTrak group -> map layer
+const SATCAT = { stations: "stations", weather: "satsci", science: "satsci", resource: "satsci",
+  "gps-ops": "nav", galileo: "nav", "glo-ops": "nav", beidou: "nav", starlink: "starlink" };
+const GROUP_LABEL = { stations: "Space station", weather: "Weather satellite", science: "Science satellite",
+  resource: "Earth observation", "gps-ops": "GPS", galileo: "Galileo", "glo-ops": "GLONASS", beidou: "BeiDou", starlink: "Starlink" };
+const EVENT_KEYS = ["quakes", "natural", "outbreaks", "storms", "volcanoes"];
 const LIVE_QUAKES = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_week.geojson";
 
 const state = { days: 7, view: "3d", tab: "events", data: {}, meta: null, selected: null };
@@ -78,6 +97,18 @@ function drawBase(g, proj, turning) {
   if (moving) { fill(coarse, "#25364a"); if (coarseBorders) stroke(coarseBorders, "#3b5069", 0.6); }
   else if (land) { fill(land, "#25364a"); stroke(borders, "#3b5069", 0.6); }
   if (LAYERS.night.on) fill(d3.geoCircle().center(antisolar(new Date())).radius(90)(), "rgba(0,0,0,.35)");
+  const aurora = LAYERS.aurora.on && (state.data.spaceweather?.items || []).find((i) => i.kind === "aurora");
+  if (aurora) {
+    // Forecast probability in 1 degree cells, in four shades of green.
+    const side = Math.max(2.2, proj.scale() * RAD * 1.1), shades = [0, 1, 2, 3].map(() => new Path2D());
+    for (const [lon, lat, v] of aurora.points) {
+      if (globe3d && d3.geoDistance([lon, lat], center) >= Math.PI / 2) continue;
+      const q = proj([lon, lat]);
+      if (!q || q[0] < -20 || q[1] < -20 || q[0] > width + 20 || q[1] > height + 20) continue;
+      shades[v >= 60 ? 3 : v >= 35 ? 2 : v >= 20 ? 1 : 0].rect(q[0] - side / 2, q[1] - side / 2, side, side);
+    }
+    shades.forEach((path, n) => { g.fillStyle = `rgba(91,227,125,${[.12, .22, .36, .55][n]})`; g.fill(path); });
+  }
   if (globe3d) {
     // Light grazing the limb, and a bright rim with a glow.
     const rim = g.createRadialGradient(gcx, gcy, R * .78, gcx, gcy, R);
@@ -121,7 +152,7 @@ function draw() {
   ctx.clearRect(0, 0, width, height);
   // The sky, globe, land and rim change only when the view does, so they are drawn once and reused
   // while only the lights and their ripples move. While the globe turns they are redrawn each frame, from the light outline.
-  const key = [state.view, center[0], center[1], zoom, width, height, ratio, !!land, !!coarse, LAYERS.night.on, turning, performance.now() < movingUntil, Math.floor(Date.now() / 60000)].join("|");
+  const key = [state.view, center[0], center[1], zoom, width, height, ratio, !!land, !!coarse, LAYERS.night.on, LAYERS.aurora.on, state.data.spaceweather?.fetched_at, turning, performance.now() < movingUntil, Math.floor(Date.now() / 60000)].join("|");
   if (key !== baseKey || !baseCv) {
     if (!baseCv) baseCv = document.createElement("canvas");
     if (baseCv.width !== canvas.width || baseCv.height !== canvas.height) { baseCv.width = canvas.width; baseCv.height = canvas.height; }
@@ -137,9 +168,34 @@ function draw() {
 
   dots = [];
   const facing = (lonlat) => state.view === "2d" || d3.geoDistance(lonlat, center) < Math.PI / 2;
+  const onScreen = (x, y) => x > -20 && y > -20 && x < width + 20 && y < height + 20;
+  const sky = makeSky(proj);
   const lit = [];
-  const centres = new Path2D();
-  for (const key of ["datacenters", "natural", "quakes", "outbreaks"]) {
+  // Many small points first (so a click prefers the events drawn over them): data centers, fire hotspots, aircraft, satellites.
+  const squares = (key, list, side, alpha, project) => {
+    const path = new Path2D();
+    for (const entry of list) {
+      const p = project(entry);
+      if (!p || !p.seen || !onScreen(p.x, p.y)) continue;
+      path.rect(p.x - side / 2, p.y - side / 2, side, side);
+      dots.push({ x: p.x, y: p.y, r: Math.max(3, side), key, item: entry.it ? entry : entry.a || entry });
+    }
+    ctx.fillStyle = CORE[key]; ctx.globalAlpha = alpha; ctx.fill(path); ctx.globalAlpha = 1;
+  };
+  const surface = (e) => { if (!facing([e.lon, e.lat])) return null; const p = proj([e.lon, e.lat]); return p && { x: p[0], y: p[1], seen: true }; };
+  if (LAYERS.datacenters.on) squares("datacenters", visible("datacenters"), 2, .75, surface);
+  if (LAYERS.hotspots.on) {
+    const hot = visible("hotspots");
+    for (const [lo, hi, a] of [[0, 20, .4], [20, 100, .65], [100, Infinity, .95]]) {
+      squares("hotspots", hot.filter((h) => h.frp >= lo && h.frp < hi), 2.6, a, surface);
+    }
+  }
+  if (LAYERS.aircraft.on) squares("aircraft", aircraftNow(), 1.8, .8, (e) => sky(e.lon, e.lat, 10));
+  for (const key of ["starlink", "nav", "satsci"]) {
+    if (LAYERS[key].on) squares(key, sats.by[key].filter((e) => isFinite(e.lon)), key === "starlink" ? 1.7 : 2.6, key === "starlink" ? .7 : .95, (e) => sky(e.lon, e.lat, e.alt));
+  }
+  // Events: a glowing light each, bigger earthquakes a little larger.
+  for (const key of ["wildfires", "natural", "storms", "volcanoes", "quakes", "outbreaks"]) {
     if (!LAYERS[key].on) continue;
     for (const item of visible(key)) {
       if (key === "natural" && item.track && item.track.length > 1) {
@@ -150,17 +206,13 @@ function draw() {
       for (const lonlat of places(key, item)) {
         if (!facing(lonlat)) continue;
         const [x, y] = proj(lonlat);
-        if (x < -20 || y < -20 || x > width + 20 || y > height + 20) continue;
-        // Bigger earthquakes glow a little larger; the rest are one size.
+        if (!onScreen(x, y)) continue;
         const k = key === "quakes" ? Math.max(.8, Math.min(2, .8 + (item.mag - 2.5) * .3)) : 1;
-        if (key === "datacenters") { centres.rect(x - 1, y - 1, 2, 2); dots.push({ x, y, r: 1.8, key, item }); continue; }
         lit.push([x, y, key, String(item.id ?? item.title) + ":" + n++, k]);
         dots.push({ x, y, r: 4.5 * Math.sqrt(k), key, item });
       }
     }
   }
-  // Data centers are thousands of small points: plain squares, no glow.
-  ctx.fillStyle = CORE.datacenters; ctx.globalAlpha = .75; ctx.fill(centres); ctx.globalAlpha = 1;
   // Night-time city lights: a soft glow that adds up where lights overlap, with a bright core.
   // Zoomed out the lights are small and faint, so each one can still be told apart; zooming in lets them bloom.
   const bloom = Math.max(0, Math.min(1, (zoom - 1) / 3)), GLOW_R = 9 + (GLOW_MAX - 9) * bloom, strength = .85 + .15 * bloom;
@@ -190,6 +242,7 @@ function draw() {
     ctx.fillStyle = CORE[type];
     ctx.fill();
   }
+  if (LAYERS.stations.on) drawStations(sky);
   const sel = state.selected && dots.find((d) => d.item === state.selected);
   if (sel) {
     ctx.beginPath();
@@ -198,6 +251,60 @@ function draw() {
     ctx.lineWidth = 2;
     ctx.stroke();
   }
+}
+
+
+// ISS and Tiangong get a path and a small station; the visiting spacecraft are plain dots.
+const MAJOR = { "ISS (ZARYA)": "ISS", "CSS (TIANHE)": "Tiangong" };
+function drawStations(sky) {
+  const ms = Date.now();
+  ctx.save();
+  for (const s of sats.by.stations) {
+    if (!isFinite(s.lon)) continue;
+    const label = MAJOR[s.it.n];
+    if (!label) {
+      const p = sky(s.lon, s.lat, s.alt);
+      if (!p.seen) continue;
+      ctx.fillStyle = CORE.stations; ctx.beginPath(); ctx.arc(p.x, p.y, 2, 0, 2 * Math.PI); ctx.fill();
+      dots.push({ x: p.x, y: p.y, r: 5, key: "stations", item: s });
+      continue;
+    }
+    const pts = trackOf(s, ms).map((q) => q && sky(q[0], q[1], q[2]));
+    // The part in front of the globe is brighter than the part behind it.
+    ctx.lineWidth = .9; ctx.lineCap = "round";
+    for (const front of [false, true]) {
+      ctx.strokeStyle = front ? "rgba(190,230,255,.5)" : "rgba(190,230,255,.2)";
+      ctx.beginPath();
+      let prev = null;
+      for (const p of pts) {
+        if (!p || !p.seen || p.front !== front) { prev = null; continue; }
+        if (prev && Math.abs(p.x - prev.x) < width / 2) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y);
+        prev = p;
+      }
+      ctx.stroke();
+    }
+    const p = sky(s.lon, s.lat, s.alt), q = pts[31];
+    if (!p.seen) continue;
+    const here = pts[30] || p, ang = q && here ? Math.atan2(q.y - here.y, q.x - here.x) : 0;
+    const glow = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 16);
+    glow.addColorStop(0, "rgba(190,230,255,.35)"); glow.addColorStop(1, "rgba(160,220,255,0)");
+    ctx.fillStyle = glow; ctx.fillRect(p.x - 16, p.y - 16, 32, 32);
+    // A little station: a body along the direction of travel, a truss across it, and two pairs of solar wings.
+    ctx.save();
+    ctx.translate(p.x, p.y); ctx.rotate(ang);
+    ctx.fillStyle = "#e8eef5"; ctx.fillRect(-5, -1.2, 10, 2.4);
+    ctx.fillStyle = "#b8c4d2"; ctx.fillRect(-1.2, -8, 2.4, 16);
+    ctx.fillStyle = "#4a90d9"; ctx.strokeStyle = "#cfe3f7"; ctx.lineWidth = .4;
+    for (const sx of [-3.4, 2.2]) for (const sy of [-1, 1]) {
+      const y0 = sy > 0 ? 2.2 : -8, h = 5.8;
+      ctx.fillRect(sx, y0, 1.2, h); ctx.strokeRect(sx, y0, 1.2, h);
+    }
+    ctx.restore();
+    ctx.fillStyle = "rgba(220,240,255,.9)"; ctx.font = "10px ui-monospace, Menlo, Consolas, monospace";
+    ctx.fillText(label, p.x + 11, p.y - 9);
+    dots.push({ x: p.x, y: p.y, r: 8, key: "stations", item: s });
+  }
+  ctx.restore();
 }
 
 const redraw = () => { if (!frame) frame = requestAnimationFrame(draw); };
@@ -211,11 +318,14 @@ function loop(now) {
   motion.last = now;
   if (document.hidden || !width) return;
   const turn = spinning();
-  if (!turn && !motion.ripples) return;
+  const live = satsOn();
+  if (live) stepSats(6);
+  if (!turn && !motion.ripples && !live) return;
   motion.t = now;
   if (turn) center = [((center[0] - SPIN_DEG_PER_S * dt / 1000 / Math.max(1, zoom) + 540) % 360) - 180, center[1]];
-  // At rest only the ripples change, so 30 frames a second is plenty.
-  if (turn || now - (loop.drawn || 0) > 32) { loop.drawn = now; if (!frame) draw(); }
+  // At rest only the ripples and satellites change, so 30 frames a second is plenty (once a second if motion is reduced).
+  const every = turn || motion.ripples ? 32 : 1000;
+  if (turn || now - (loop.drawn || 0) > every) { loop.drawn = now; if (!frame) draw(); }
 }
 requestAnimationFrame(loop);
 
@@ -244,15 +354,112 @@ function antisolar(date) {
 }
 
 function visible(key) {
-  const items = state.data[key]?.items || [];
-  if (!LAYERS[key]?.timed) return items;
+  const layer = LAYERS[key];
+  let items = state.data[srcOf(key)]?.items || [];
+  if (layer?.pick) items = items.filter(layer.pick);
+  if (!layer?.timed) return items;
   const since = Date.now() - state.days * 86400000;
   return items.filter((i) => Date.parse(i.time) >= since);
 }
 
 function places(key, item) {
-  if (key !== "outbreaks") return [[item.lon, item.lat]];
+  if (key !== "outbreaks") return item.lon == null ? [] : [[item.lon, item.lat]];
   return (item.countries || []).map((c) => centroids.get(c)).filter(Boolean);
+}
+
+
+// ---------- satellites and aircraft ----------
+
+const RAD = Math.PI / 180;
+const sats = { all: [], by: { stations: [], satsci: [], nav: [], starlink: [] }, cursor: {}, doc: null };
+const ommOf = (it) => ({ NORAD_CAT_ID: it.id, EPOCH: it.e, MEAN_MOTION: it.m, ECCENTRICITY: it.c, INCLINATION: it.i,
+  RA_OF_ASC_NODE: it.r, ARG_OF_PERICENTER: it.a, MEAN_ANOMALY: it.o, BSTAR: it.b, MEAN_MOTION_DOT: it.d, MEAN_MOTION_DDOT: it.dd });
+
+function initSats() {
+  const doc = state.data.satellites;
+  if (!doc || doc === sats.doc || typeof satellite === "undefined") return;
+  sats.doc = doc;
+  for (const k of Object.keys(sats.by)) sats.by[k] = [];
+  for (const it of doc.items) {
+    const layer = SATCAT[it.g];
+    if (layer) sats.by[layer].push({ it, rec: null, lon: NaN, lat: NaN, alt: 0, vel: 0, track: null, trackAt: 0 });
+  }
+}
+
+// Position of one satellite now, in degrees and kilometres. SGP4 drifts with the age of its elements, so old sets are skipped.
+function place(s, date, gmst) {
+  if (s.rec === null) {
+    try { s.rec = satellite.json2satrec(ommOf(s.it)); } catch { s.rec = false; }
+  }
+  s.lon = NaN;
+  if (!s.rec || date - Date.parse(s.it.e + "Z") > 21 * 86400000) return false;
+  const p = satellite.propagate(s.rec, date);
+  if (!p || !p.position || !p.velocity || !isFinite(p.position.x)) return false;
+  const g = satellite.eciToGeodetic(p.position, gmst);
+  s.lon = satellite.degreesLong(g.longitude); s.lat = satellite.degreesLat(g.latitude); s.alt = g.height;
+  s.vel = Math.hypot(p.velocity.x, p.velocity.y, p.velocity.z);
+  return isFinite(s.lon) && isFinite(s.lat);
+}
+
+// Spread the work over frames: stations every time, the big groups a slice at a time within a small time budget.
+function stepSats(budgetMs) {
+  if (typeof satellite === "undefined") return;
+  const t0 = performance.now(), date = new Date(), gmst = satellite.gstime(date);
+  for (const key of Object.keys(sats.by)) {
+    if (!LAYERS[key].on) continue;
+    const list = sats.by[key];
+    if (key === "stations") { for (const s of list) place(s, date, gmst); continue; }
+    let c = sats.cursor[key] || 0, n = 0;
+    while (n < list.length && performance.now() - t0 < budgetMs) { place(list[c % list.length], date, gmst); c++; n++; }
+    sats.cursor[key] = list.length ? c % list.length : 0;
+  }
+}
+const satsOn = () => Object.keys(sats.by).some((k) => LAYERS[k].on);
+
+// Where a station's path runs from 45 minutes ago to an hour ahead, refreshed once a minute.
+function trackOf(s, ms) {
+  if (s.track && ms - s.trackAt < 60000) return s.track;
+  const pts = [];
+  for (let m = -45; m <= 60; m += 1.5) {
+    const d = new Date(ms + m * 60000), p = satellite.propagate(s.rec, d);
+    if (!p || !p.position || !isFinite(p.position.x)) { pts.push(null); continue; }
+    const g = satellite.eciToGeodetic(p.position, satellite.gstime(d));
+    pts.push([satellite.degreesLong(g.longitude), satellite.degreesLat(g.latitude), g.height]);
+  }
+  s.track = pts; s.trackAt = ms;
+  return pts;
+}
+
+// A point above the surface as a screen position. On the globe it is pushed out from the centre by its height.
+function makeSky(proj) {
+  if (state.view === "2d") return (lon, lat) => { const p = proj([lon, lat]); return p ? { x: p[0], y: p[1], seen: true, front: true } : null; };
+  const R = proj.scale(), [cx, cy] = proj.translate(), l0 = center[0] * RAD, p0 = center[1] * RAD;
+  const sp = Math.sin(p0), cp = Math.cos(p0);
+  return (lon, lat, alt = 0) => {
+    const la = lat * RAD, dl = lon * RAD - l0, k = 1 + alt / 6371;
+    const x = Math.cos(la) * Math.sin(dl), y = cp * Math.sin(la) - sp * Math.cos(la) * Math.cos(dl);
+    const z = sp * Math.sin(la) + cp * Math.cos(la) * Math.cos(dl);
+    // Hidden only while it is behind the globe's disc.
+    return { x: cx + R * k * x, y: cy - R * k * y, front: z > 0, seen: z > 0 || Math.hypot(x, y) * k > 1 };
+  };
+}
+
+// Aircraft: one snapshot an hour; each plane is moved along its heading by the time since the snapshot.
+const air = { doc: null, at: 0, list: [] };
+function aircraftNow() {
+  const doc = state.data.aircraft, ms = Date.now();
+  if (!doc || !doc.items.length) return [];
+  if (air.doc === doc && ms - air.at < 10000) return air.list;
+  air.doc = doc; air.at = ms;
+  const dt = (ms - Date.parse(doc.fetched_at)) / 1000;
+  if (!isFinite(dt) || dt > 7200) { air.list = []; return air.list; }
+  air.list = doc.items.map((a) => {
+    const d = a.v * Math.max(0, dt) / 6371000, th = a.t * RAD, p1 = a.y * RAD, l1 = a.x * RAD;
+    const p2 = Math.asin(Math.sin(p1) * Math.cos(d) + Math.cos(p1) * Math.sin(d) * Math.cos(th));
+    const l2 = l1 + Math.atan2(Math.sin(th) * Math.sin(d) * Math.cos(p1), Math.cos(d) - Math.sin(p1) * Math.sin(p2));
+    return { a, lon: ((l2 / RAD + 540) % 360) - 180, lat: p2 / RAD };
+  });
+  return air.list;
 }
 
 // ---------- interaction ----------
@@ -304,7 +511,8 @@ let pinch = 0, travelled = 0;
 const local = (e) => { const b = canvas.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
 const hit = ([x, y]) => {
   for (let i = dots.length - 1; i >= 0; i--) {
-    if (Math.hypot(dots[i].x - x, dots[i].y - y) <= Math.max(8, dots[i].r + 2)) return dots[i];
+    const d = dots[i], reach = Math.max(8, d.r + 2), dx = d.x - x, dy = d.y - y;
+    if (dx * dx + dy * dy <= reach * reach) return d;
   }
   return null;
 };
@@ -344,7 +552,7 @@ function release(e) {
   const found = hit(local(e));
   showTip(found, local(e));
   state.selected = found ? found.item : null;
-  if (found) { state.tab = "events"; renderFeed(); }
+  if (found) { state.tab = found.key === "stations" ? "space" : EVENT_KEYS.includes(found.key) ? "events" : state.tab; renderFeed(); }
   redraw();
 }
 canvas.addEventListener("pointerup", release);
@@ -367,17 +575,29 @@ function hideTip() { clearTimeout(tipTimer); tip.hidden = true; tipItem = null; 
 function hideTipSoon() { clearTimeout(tipTimer); tipTimer = setTimeout(() => { if (!tip.matches(":hover")) hideTip(); }, 300); }
 tip.addEventListener("pointerenter", () => { clearTimeout(tipTimer); motion.hovering = true; });
 tip.addEventListener("pointerleave", () => { motion.hovering = false; hideTipSoon(); });
+const n2yo = (id) => `https://www.n2yo.com/satellite/?s=${id}`;
+const plural = (n, word) => `${n.toLocaleString("en")} ${word}${n === 1 ? "" : "s"}`;
+// What the hover card says about a marker.
+function describe({ key, item }) {
+  if (LAYERS[key]?.sat) {
+    return { title: item.it.n, url: n2yo(item.it.id),
+      meta: [GROUP_LABEL[item.it.g], `${Math.round(item.alt)} km up`, `${item.vel.toFixed(2)} km/s`].join(" · ") };
+  }
+  if (key === "hotspots") return { title: "Fire hotspots", url: "", meta: `NASA FIRMS · ${plural(item.n, "detection")} in this half-degree cell · strongest ${item.frp} MW` };
+  if (key === "aircraft") return { title: item.c || item.i, url: "", meta: "OpenSky · estimated position from the hourly snapshot" };
+  const note = item.note || item.category || (item.alert ? `${item.alert} alert` + (item.country ? ` · ${item.country}` : "") : "");
+  return { title: item.title, url: item.url, meta: [srcName(key) || "OpenStreetMap", note, item.time && ago(item.time)].filter(Boolean).join(" · ") };
+}
+
 function showTip(dot, [x, y]) {
   if (!dot) { hideTipSoon(); return; }
   clearTimeout(tipTimer);
-  const { key, item } = dot;
-  if (tipItem !== item) {
+  const { item } = dot, info = describe(dot);
+  if (tipItem !== item || LAYERS[dot.key]?.sat) {
     tipItem = item;
-    const kids = [el("strong", item.title)];
-    const meta = [NAMES[key] || "Data center", item.note || item.category, item.time && ago(item.time)].filter(Boolean).join(" · ");
-    kids.push(el("div", meta, { class: "meta" }));
-    if (item.url && /^https?:\/\//.test(item.url)) {
-      kids.push(el("a", "Open source \u2197", { href: item.url, target: "_blank", rel: "noopener noreferrer" }));
+    const kids = [el("strong", info.title), el("div", info.meta, { class: "meta" })];
+    if (info.url && /^https?:\/\//.test(info.url)) {
+      kids.push(el("a", "Open source \u2197", { href: info.url, target: "_blank", rel: "noopener noreferrer" }));
     }
     tip.replaceChildren(...kids);
   }
@@ -404,24 +624,62 @@ function ago(time) {
   return `${Math.round(minutes / 1440)} d ago`;
 }
 
+function layerCount(key) {
+  const layer = LAYERS[key];
+  if (layer.sat) return sats.by[key].length;
+  return key === "night" || key === "aurora" ? null : visible(key).length;
+}
+
 function renderLayers() {
   const box = $("layers");
-  box.replaceChildren(...Object.entries(LAYERS).map(([key, layer]) => {
+  let group = null;
+  box.replaceChildren(...Object.entries(LAYERS).flatMap(([key, layer]) => {
     const label = el("label", null, { class: "layer" });
     const input = el("input", null, { type: "checkbox", id: "layer-" + key });
     input.checked = layer.on;
-    input.addEventListener("change", () => { layer.on = input.checked; renderFeed(); redraw(); });
+    input.addEventListener("change", () => {
+      layer.on = input.checked;
+      if (layer.sat) renderLayers();
+      renderFeed(); redraw();
+    });
     const dot = el("span", null, { class: "dot" });
     dot.style.background = layer.color;
     label.append(input, dot, el("span", layer.label));
-    if (key !== "night") label.append(el("span", visible(key).length.toLocaleString("en"), { class: "n" }));
-    return label;
+    const count = layerCount(key);
+    if (count != null) label.append(el("span", count.toLocaleString("en"), { class: "n" }));
+    const head = layer.group && layer.group !== group ? [el("h3", layer.group)] : [];
+    group = layer.group || group;
+    return [...head, label];
   }));
 }
 
+// Space tab: where the stations are now, then the sun's activity.
+const kpWord = (kp) => kp >= 5 ? `storm level G${Math.min(5, Math.floor(kp) - 4)}` : kp >= 4 ? "active" : "quiet to unsettled";
+const fmtPos = (lat, lon) => `${Math.abs(lat).toFixed(1)}°${lat >= 0 ? "N" : "S"} ${Math.abs(lon).toFixed(1)}°${lon >= 0 ? "E" : "W"}`;
+function spaceRows() {
+  const rows = [];
+  for (const s of sats.by.stations) {
+    if (!isFinite(s.lon)) continue;
+    const major = MAJOR[s.it.n];
+    rows.push({ key: "stations", order: major ? 0 : 1, item: { title: major ? `${s.it.n}` : s.it.n, url: n2yo(s.it.id), ref: s,
+      note: `${Math.round(s.alt)} km up · ${s.vel.toFixed(2)} km/s · over ${fmtPos(s.lat, s.lon)}`, where: [s.lon, s.lat] } });
+  }
+  rows.sort((a, b) => a.order - b.order);
+  const sw = state.data.spaceweather?.items || [];
+  const kp = sw.filter((i) => i.kind === "kp").at(-1), scale = sw.find((i) => i.kind === "scale");
+  const swUrl = "https://www.swpc.noaa.gov/";
+  if (kp) rows.push({ key: "spaceweather", item: { title: `Geomagnetic activity Kp ${kp.value.toFixed(1)}: ${kpWord(kp.value)}`, url: swUrl, time: kp.time, note: "3-hour index, 0 to 9" } });
+  if (scale) rows.push({ key: "spaceweather", item: { title: `NOAA scales now: radio blackout R${scale.R}, radiation storm S${scale.S}, geomagnetic storm G${scale.G}`, url: swUrl, note: "0 means none, 5 is extreme" } });
+  for (const f of sw.filter((i) => i.kind === "flare").reverse()) {
+    rows.push({ key: "spaceweather", item: { title: `Solar flare, class ${f.class}`, url: swUrl, time: f.time, note: "X-ray peak" } });
+  }
+  return rows;
+}
+
 function feedRows() {
+  if (state.tab === "space") return spaceRows();
   if (state.tab === "events") {
-    return ["quakes", "natural", "outbreaks"].filter((k) => LAYERS[k].on)
+    return EVENT_KEYS.filter((k) => LAYERS[k].on)
       .flatMap((key) => visible(key).map((item) => ({ key, item })))
       .concat(state.selected && dots.some((d) => d.item === state.selected && d.key === "datacenters")
         ? [{ key: "datacenters", item: state.selected }] : []);
@@ -432,9 +690,10 @@ function feedRows() {
 
 function renderFeed() {
   for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-pressed", b.dataset.tab === state.tab);
-  const rows = feedRows().sort((a, b) => (Date.parse(b.item.time) || 0) - (Date.parse(a.item.time) || 0));
+  const rows = feedRows();
+  if (state.tab !== "space") rows.sort((a, b) => (Date.parse(b.item.time) || 0) - (Date.parse(a.item.time) || 0));
   let shown = rows.slice(0, 150);
-  const picked = rows.find((r) => r.item === state.selected);
+  const picked = rows.find((r) => r.item === state.selected || r.item.ref === state.selected);
   if (picked && !shown.includes(picked)) shown = [picked, ...shown];
   let selectedNode = null;
   const nodes = shown.map(({ key, item }) => {
@@ -443,24 +702,24 @@ function renderFeed() {
       ? el("a", item.title, { href: item.url, target: "_blank", rel: "noopener noreferrer" })
       : el("span", item.title);
     const meta = el("div", null, { class: "meta" });
-    meta.append(el("span", [NAMES[key], item.note || item.category, item.time && ago(item.time)].filter(Boolean).join(" · ")));
-    const where = places(key, item)[0];
-    if (state.tab === "events" && where) {
+    meta.append(el("span", [srcName(key), item.note || item.category || (item.alert ? `${item.alert} alert` : ""), item.time && ago(item.time)].filter(Boolean).join(" · ")));
+    const where = item.where || places(key, item)[0];
+    if ((state.tab === "events" || state.tab === "space") && where) {
       const button = el("button", "Show", { "aria-label": "Show on map: " + item.title });
       button.addEventListener("click", () => {
-        state.selected = item;
+        state.selected = item.ref || item;
         center = [where[0], Math.max(-85, Math.min(85, where[1]))];
-        zoom = Math.max(zoom, 6);
+        zoom = Math.max(zoom, item.ref ? 2.5 : 6);
         renderFeed();
         redraw();
       });
       meta.append(button);
     }
     li.append(title, meta);
-    if (item === state.selected) { li.className = "sel"; selectedNode = li; }
+    if (item === state.selected || item.ref === state.selected) { li.className = "sel"; selectedNode = li; }
     return li;
   });
-  if (!nodes.length) nodes.push(el("li", "Nothing to show for this selection."));
+  if (!nodes.length) nodes.push(el("li", state.tab === "space" ? "Satellite data is still loading or unavailable." : "Nothing to show for this selection."));
   $("feed").replaceChildren(...nodes);
   selectedNode?.scrollIntoView({ block: "nearest" });
 }
@@ -521,6 +780,7 @@ async function loadData() {
       const doc = await getJSON(`data/${key}.json`);
       // Do not replace fresher browser-side earthquake data with an older build.
       if (!(key === "quakes" && state.data.quakes?.live)) state.data[key] = doc;
+      if (key === "satellites") initSats();
     } catch { /* source stays missing and is shown as "no data" */ }
   }));
   state.meta = await getJSON("data/meta.json").catch(() => state.meta);
@@ -649,3 +909,4 @@ loadData().then(loadLiveQuakes);
 setInterval(loadData, 10 * 60000);
 setInterval(loadLiveQuakes, 5 * 60000);
 setInterval(redraw, 60000);
+setInterval(() => { if (state.tab === "space") renderFeed(); }, 15000);

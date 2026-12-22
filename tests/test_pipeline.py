@@ -185,5 +185,69 @@ class History(unittest.TestCase):
         self.assertEqual(out[-1]["quakes"], 5)
 
 
+class NewSources(unittest.TestCase):
+    OMM = {"OBJECT_NAME": "ISS (ZARYA)", "EPOCH": "2026-12-22T05:18:10.569024", "MEAN_MOTION": 15.499,
+           "ECCENTRICITY": 0.0007, "INCLINATION": 51.63, "RA_OF_ASC_NODE": 89.4, "ARG_OF_PERICENTER": 155.1,
+           "MEAN_ANOMALY": 205.1, "NORAD_CAT_ID": 25544, "BSTAR": 8e-5, "MEAN_MOTION_DOT": 4e-5, "MEAN_MOTION_DDOT": 0}
+
+    def test_sat_group_keeps_good_rows_only(self):
+        bad = {**self.OMM, "NORAD_CAT_ID": 1, "ECCENTRICITY": 1.2}
+        missing = {k: v for k, v in self.OMM.items() if k != "BSTAR"}
+        poisk = {**self.OMM, "OBJECT_NAME": "POISK", "NORAD_CAT_ID": 36086}
+        dup = dict(self.OMM)
+        items = fetch.parse_sat_group(body([self.OMM, bad, missing, poisk, dup]), "stations")
+        self.assertEqual([i["id"] for i in items], [25544])
+        self.assertEqual(items[0]["g"], "stations")
+        self.assertEqual(len(fetch.parse_sat_group(body([poisk]), "science")), 1)  # only stations drop modules
+        with self.assertRaises(ValueError):
+            fetch.parse_sat_group(body({"error": "x"}), "stations")
+
+    def test_space_weather_parsers(self):
+        kp = fetch.parse_kp(body([{"time_tag": "2026-12-15T00:00:00", "Kp": 2.0}, {"time_tag": "2026-12-15T03:00:00", "Kp": 3.33}]))
+        self.assertEqual(kp[-1], {"kind": "kp", "time": "2026-12-15T03:00:00Z", "value": 3.33})
+        scales = fetch.parse_scales(body({"0": {"R": {"Scale": "1"}, "S": {"Scale": "0"}, "G": {"Scale": "2"}}}))
+        self.assertEqual((scales[0]["R"], scales[0]["S"], scales[0]["G"]), (1, 0, 2))
+        flares = fetch.parse_flares(body([{"max_class": "M1.2", "max_time": "2026-12-16T01:00:00Z"},
+                                          {"max_class": None, "max_time": "x"}]))
+        self.assertEqual(flares[0]["class"], "M1.2")
+        aurora = fetch.parse_aurora(body({"Observation Time": "t", "coordinates": [[0, 70, 25], [270, 65, 40], [10, 0, 2]]}))
+        self.assertEqual(aurora[0]["points"], [[0, 70, 25], [-90, 65, 40]])
+
+    def test_gdacs_filters_current_and_recent_eruptions(self):
+        def feat(kind, current, ended, lon=10, lat=5):
+            return {"geometry": {"coordinates": [lon, lat]}, "properties": {
+                "eventtype": kind, "eventid": 1, "name": "Eruption  Kanlaon", "alertlevel": "Green", "country": "X",
+                "iscurrent": current, "fromdate": "2026-12-10T00:00:00", "todate": ended,
+                "url": {"report": "https://www.gdacs.org/report"}}}
+        wf_old = feat("WF", "false", "2026-12-12T00:00:00")
+        vo_recent = feat("VO", "false", "2026-12-13T18:20:00")
+        vo_old = feat("VO", "false", "2026-11-01T00:00:00")
+        self.assertEqual(fetch.parse_gdacs(body({"features": [wf_old]}), "WF", NOW), [])
+        self.assertEqual(len(fetch.parse_gdacs(body({"features": [vo_recent, vo_old]}), "VO", NOW)), 1)
+        item = fetch.parse_gdacs(body({"features": [feat("TC", "true", "2026-12-17T00:00:00")]}), "TC", NOW)[0]
+        self.assertEqual((item["title"], item["lon"], item["url"]), ("Eruption Kanlaon", 10, "https://www.gdacs.org/report"))
+        self.assertEqual(fetch.parse_gdacs(b"", "TC", NOW), [])
+
+    def test_hotspots_are_gridded_and_low_confidence_dropped(self):
+        rows = ["latitude,longitude,frp,confidence",
+                "10.10,20.10,5.0,n", "10.20,20.30,9.0,h", "10.20,20.30,50.0,l", "-5.0,-60.0,3.2,nominal"]
+        items = fetch.parse_hotspots(rows)
+        self.assertEqual(items[0], {"lat": 10.25, "lon": 20.25, "n": 2, "frp": 9})
+        self.assertEqual(len(items), 2)
+
+    def test_aircraft_only_airborne_with_heading(self):
+        up = ["abc123", "DLH123  ", "Germany", 0, 0, 8.5, 50.0, 10000, False, 230.4, 87.2]
+        ground = ["d", "X", "Y", 0, 0, 8.5, 50.0, 0, True, 0, 0]
+        no_track = ["e", "X", "Y", 0, 0, 8.5, 50.0, 10000, False, 200, None]
+        items = fetch.parse_aircraft(body({"states": [up, ground, no_track, ["short"]]}))
+        self.assertEqual(items, [{"i": "abc123", "c": "DLH123", "x": 8.5, "y": 50.0, "t": 87, "v": 230}])
+
+    def test_partial_fetch_keeps_missing_groups_from_before(self):
+        fresh = [{"g": "starlink", "id": 1}]
+        old = {"items": [{"g": "starlink", "id": 0}, {"g": "beidou", "id": 2}]}
+        merged = fetch.keep_old(fresh, old, lambda i: i["g"])
+        self.assertEqual(sorted(i["id"] for i in merged), [1, 2])
+
+
 if __name__ == "__main__":
     unittest.main()

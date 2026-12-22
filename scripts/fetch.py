@@ -5,7 +5,9 @@ A source that fails keeps its previous items (marked stale) so that one broken
 feed never empties the site. Sample data is never written by this script.
 """
 import argparse
+import csv
 import html
+import io
 import json
 import math
 import os
@@ -287,6 +289,131 @@ def parse_datacenters(body):
     return items
 
 
+# ---- satellites (CelesTrak GP data, orbit elements in OMM JSON)
+SAT_GROUPS = ("stations", "weather", "science", "resource", "gps-ops", "galileo", "glo-ops", "beidou", "starlink")
+# Modules that sit at the same place as the station they belong to; one marker each is enough.
+STATION_MODULES = {"POISK", "ISS (NAUKA)", "CSS (WENTIAN)", "CSS (MENGTIAN)"}
+SAT_FIELDS = (("m", "MEAN_MOTION"), ("c", "ECCENTRICITY"), ("i", "INCLINATION"), ("r", "RA_OF_ASC_NODE"),
+              ("a", "ARG_OF_PERICENTER"), ("o", "MEAN_ANOMALY"), ("b", "BSTAR"),
+              ("d", "MEAN_MOTION_DOT"), ("dd", "MEAN_MOTION_DDOT"))
+
+
+def parse_sat_group(body, group):
+    rows = json.loads(body)
+    if not isinstance(rows, list):
+        raise ValueError("not a list of orbit records")
+    items, seen = [], set()
+    for row in rows:
+        try:
+            name = clean(row["OBJECT_NAME"], 60)
+            norad = int(row["NORAD_CAT_ID"])
+            epoch = str(row["EPOCH"])
+            parse_iso(epoch if epoch.endswith("Z") else epoch + "Z")
+            values = {key: float(row[field]) for key, field in SAT_FIELDS}
+        except (KeyError, TypeError, ValueError):
+            continue
+        if (norad in seen or not all(math.isfinite(v) for v in values.values())
+                or values["m"] <= 0 or not 0 <= values["c"] < 1):
+            continue
+        if group == "stations" and name in STATION_MODULES:
+            continue
+        seen.add(norad)
+        items.append({"n": name, "g": group, "id": norad, "e": epoch, **values})
+    return items
+
+
+# ---- space weather (NOAA SWPC)
+def parse_kp(body, keep=8):
+    rows = json.loads(body)
+    out = []
+    for row in rows[-keep:]:
+        out.append({"kind": "kp", "time": str(row["time_tag"]) + "Z", "value": float(row["Kp"])})
+    return out
+
+
+def parse_scales(body):
+    now = json.loads(body)["0"]
+    return [{"kind": "scale", **{k: int(now[k]["Scale"]) for k in ("R", "S", "G")}}]
+
+
+def parse_flares(body, keep=8):
+    rows = [r for r in json.loads(body) if r.get("max_class") and r.get("max_time")]
+    rows.sort(key=lambda r: r["max_time"])
+    return [{"kind": "flare", "time": r["max_time"], "class": str(r["max_class"])} for r in rows[-keep:]]
+
+
+def parse_aurora(body, minimum=10):
+    doc = json.loads(body)
+    points = []
+    for lon, lat, value in doc["coordinates"]:
+        if value >= minimum:
+            points.append([lon - 360 if lon > 180 else lon, lat, int(value)])
+    return [{"kind": "aurora", "time": doc.get("Observation Time"), "points": points}]
+
+
+# ---- cyclones, volcanoes and fires (GDACS)
+def parse_gdacs(body, kind, moment=None):
+    if not body.strip():
+        return []  # the service answers 204 with no body when nothing matches
+    moment = moment or now()
+    items = []
+    for feature in json.loads(body).get("features", []):
+        p = feature.get("properties", {})
+        lon, lat = (feature.get("geometry", {}).get("coordinates") or [None, None])[:2]
+        if p.get("eventtype") != kind or not valid_point(lon, lat):
+            continue
+        current = str(p.get("iscurrent")).lower() == "true"
+        try:
+            ended = parse_iso(str(p["todate"]) + "Z")
+            started = parse_iso(str(p["fromdate"]) + "Z")
+        except (KeyError, ValueError):
+            continue
+        # Eruptions are brief events: keep them for two weeks after they end.
+        if not current and not (kind == "VO" and moment - ended < timedelta(days=14)):
+            continue
+        items.append({
+            "id": f"{kind}{p.get('eventid')}", "type": kind, "title": clean(p.get("name") or p.get("description"), 120),
+            "alert": p.get("alertlevel", ""), "country": clean(p.get("country"), 60),
+            "time": iso(started), "lon": lon, "lat": lat,
+            "url": safe_url((p.get("url") or {}).get("report")),
+        })
+    return items
+
+
+# ---- fire hotspots (NASA FIRMS, 24 h VIIRS), gathered into half-degree cells
+def parse_hotspots(lines, cell=0.5, cap=20000):
+    cells = {}
+    for row in csv.DictReader(lines):
+        try:
+            lat, lon, frp = float(row["latitude"]), float(row["longitude"]), float(row["frp"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if row.get("confidence", "").lower() in ("l", "low") or not valid_point(lon, lat):
+            continue
+        key = (math.floor(lat / cell), math.floor(lon / cell))
+        n, best = cells.get(key, (0, 0.0))
+        cells[key] = (n + 1, max(best, frp))
+    items = [{"lat": round((a + .5) * cell, 2), "lon": round((b + .5) * cell, 2), "n": n, "frp": round(best)}
+             for (a, b), (n, best) in cells.items()]
+    items.sort(key=lambda i: -i["frp"])
+    return items[:cap]
+
+
+# ---- aircraft (OpenSky state vectors)
+def parse_aircraft(body):
+    items = []
+    for s in json.loads(body).get("states") or []:
+        try:
+            lon, lat, ground, speed, track = s[5], s[6], s[8], s[9], s[10]
+        except (IndexError, TypeError):
+            continue
+        if ground or speed is None or track is None or not valid_point(lon, lat):
+            continue
+        items.append({"i": s[0], "c": clean(s[1], 8), "x": round(lon, 3), "y": round(lat, 3),
+                      "t": round(track), "v": round(speed)})
+    return items
+
+
 # ---------------------------------------------------------------- sources
 
 def fetch_quakes():
@@ -353,6 +480,74 @@ def fetch_datacenters():
     ])
 
 
+def keep_old(items, previous, key_of):
+    """Add previous items whose kind or group is missing from this fetch."""
+    have = {key_of(i) for i in items}
+    return items + [i for i in (previous or {}).get("items", []) if key_of(i) not in have]
+
+
+def fetch_satellites(previous=None):
+    items, failed = [], []
+    for n, group in enumerate(SAT_GROUPS):
+        url = query("https://celestrak.org/NORAD/elements/gp.php", GROUP=group, FORMAT="json")
+        try:
+            items += first_success([(0, lambda: parse_sat_group(http_get(url, timeout=90), group)),
+                                    (20, lambda: parse_sat_group(http_get(url, timeout=90), group))])
+        except Exception as exc:
+            failed.append(group)
+            print(f"[warn] satellites/{group}: {type(exc).__name__}: {exc}", file=sys.stderr)
+        time.sleep(2)
+    if len(failed) == len(SAT_GROUPS):
+        raise RuntimeError("no group could be fetched")
+    return keep_old(items, previous, lambda i: i["g"]) if failed else items
+
+
+fetch_satellites.wants_previous = True
+
+
+def fetch_spaceweather(previous=None):
+    base = "https://services.swpc.noaa.gov"
+    parts = (("kp", "/products/noaa-planetary-k-index.json", parse_kp),
+             ("scale", "/products/noaa-scales.json", parse_scales),
+             ("flare", "/json/goes/primary/xray-flares-7-day.json", parse_flares),
+             ("aurora", "/json/ovation_aurora_latest.json", parse_aurora))
+    items, failed = [], 0
+    for kind, path, parser in parts:
+        try:
+            items += parser(http_get(base + path, timeout=60))
+        except Exception as exc:
+            failed += 1
+            print(f"[warn] spaceweather/{kind}: {type(exc).__name__}: {exc}", file=sys.stderr)
+    if failed == len(parts):
+        raise RuntimeError("no part could be fetched")
+    return keep_old(items, previous, lambda i: i["kind"]) if failed else items
+
+
+fetch_spaceweather.wants_previous = True
+
+
+def fetch_gdacs():
+    moment = now()
+    items = []
+    for kind in ("TC", "VO", "WF"):
+        url = ("https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH?eventlist=" + kind
+               + "&alertlevel=Green;Orange;Red&fromdate=" + (moment - timedelta(days=30)).strftime("%Y-%m-%d")
+               + "&todate=" + moment.strftime("%Y-%m-%d"))
+        items += parse_gdacs(http_get(url, timeout=60), kind, moment)
+    return items
+
+
+def fetch_hotspots():
+    url = "https://firms.modaps.eosdis.nasa.gov/data/active_fire/suomi-npp-viirs-c2/csv/SUOMI_VIIRS_C2_Global_24h.csv"
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request, timeout=120) as response:
+        return parse_hotspots(io.TextIOWrapper(response, encoding="utf-8", newline=""))
+
+
+def fetch_aircraft():
+    return parse_aircraft(http_get("https://opensky-network.org/api/states/all", timeout=90))
+
+
 # name: (fetcher, minimum age in hours before refetching, may be legitimately empty)
 SOURCES = {
     "quakes": (fetch_quakes, 0, False),
@@ -363,6 +558,11 @@ SOURCES = {
     "tech": (fetch_tech, 0, False),
     "biomed": (fetch_biomed, 6, False),
     "datacenters": (fetch_datacenters, 168, False),
+    "satellites": (fetch_satellites, 4, False),
+    "spaceweather": (fetch_spaceweather, 0, False),
+    "gdacs": (fetch_gdacs, 0, True),
+    "hotspots": (fetch_hotspots, 3, False),
+    "aircraft": (fetch_aircraft, 1, False),
 }
 
 
@@ -385,7 +585,7 @@ def run_source(name, fetcher, min_age_hours, may_be_empty, previous, moment=None
         if age < timedelta(hours=min_age_hours):
             return previous
     try:
-        items = fetcher()
+        items = fetcher(previous) if getattr(fetcher, "wants_previous", False) else fetcher()
         if not items and not may_be_empty:
             raise ValueError("feed returned no usable items")
         return {"source": name, "ok": True, "fetched_at": iso(moment), "error": "", "items": items}
