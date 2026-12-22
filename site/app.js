@@ -59,7 +59,7 @@ const projection = () => {
   if (state.view === "3d") {
     const top = $("mapctl").offsetHeight + 8; // keep the globe clear of the toggles
     // The globe is drawn smaller to leave room for the orbits above it; the high belts need more room.
-    const room = 1 + (LAYERS.nav.on || LAYERS.geo.on ? .4 : .2);
+    const room = 1 + (LAYERS.nav.on || LAYERS.geo.on ? .3 : .18);
     return d3.geoOrthographic().scale((Math.min(width, height - top) / 2 - 30) / room * zoom)
       .rotate([-center[0], -center[1]]).translate([width / 2, height / 2]).clipAngle(90);
   }
@@ -194,9 +194,7 @@ function draw() {
     }
   }
   if (LAYERS.aircraft.on) squares("aircraft", aircraftNow(), 1.8, .8, (e) => sky(e.lon, e.lat, 10));
-  for (const key of ["starlink", "geo", "nav", "satsci"]) {
-    if (LAYERS[key].on) squares(key, sats.by[key].filter((e) => isFinite(e.lon)), key === "starlink" ? 1.7 : key === "geo" ? 2.2 : 2.6, key === "starlink" ? .7 : .95, (e) => sky(e.lon, e.lat, e.alt));
-  }
+  for (const key of ["starlink", "geo", "nav", "satsci"]) if (LAYERS[key].on) drawGroup(key, sky);
   // Events: a glowing light each, bigger earthquakes a little larger.
   for (const key of ["wildfires", "natural", "storms", "volcanoes", "quakes", "outbreaks"]) {
     if (!LAYERS[key].on) continue;
@@ -257,66 +255,127 @@ function draw() {
 }
 
 
-// ISS, Tiangong and Hubble get a path and a small spacecraft; the visiting spacecraft are plain dots.
-const MAJOR = { "ISS (ZARYA)": "ISS", "CSS (TIANHE)": "Tiangong", HST: "Hubble" };
-function drawStations(sky) {
-  const ms = Date.now();
-  ctx.save();
-  for (const s of sats.by.stations) {
-    if (!isFinite(s.lon)) continue;
-    const label = MAJOR[s.it.n];
-    if (!label) {
-      const p = sky(s.lon, s.lat, s.alt);
-      if (!p.seen) continue;
-      ctx.fillStyle = CORE.stations; ctx.beginPath(); ctx.arc(p.x, p.y, 2, 0, 2 * Math.PI); ctx.fill();
-      dots.push({ x: p.x, y: p.y, r: 5, key: "stations", item: s });
-      continue;
-    }
-    const pts = trackOf(s, ms).map((q) => q && sky(q[0], q[1], q[2]));
-    // The part in front of the globe is brighter than the part behind it.
-    ctx.lineWidth = .9; ctx.lineCap = "round";
-    for (const front of [false, true]) {
-      ctx.strokeStyle = label === "Hubble" ? (front ? "rgba(190,255,210,.5)" : "rgba(190,255,210,.2)") : (front ? "rgba(190,230,255,.5)" : "rgba(190,230,255,.2)");
-      ctx.beginPath();
-      let prev = null;
-      for (const p of pts) {
-        if (!p || !p.seen || p.front !== front) { prev = null; continue; }
-        if (prev && Math.abs(p.x - prev.x) < width / 2) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y);
-        prev = p;
-      }
-      ctx.stroke();
-    }
-    const p = sky(s.lon, s.lat, s.alt), q = pts[31];
-    if (!p.seen) continue;
-    const here = pts[30] || p, ang = q && here ? Math.atan2(q.y - here.y, q.x - here.x) : 0;
-    const glow = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 16);
-    glow.addColorStop(0, "rgba(190,230,255,.35)"); glow.addColorStop(1, "rgba(160,220,255,0)");
-    ctx.fillStyle = glow; ctx.fillRect(p.x - 16, p.y - 16, 32, 32);
-    ctx.save();
-    ctx.translate(p.x, p.y); ctx.rotate(ang);
-    if (label === "Hubble") {        // a tube with two wings across it
-      ctx.fillStyle = "#cfd8dc"; ctx.fillRect(-5, -1.8, 10, 3.6);
-      ctx.fillStyle = "#2f2f33"; ctx.fillRect(3.4, -1.8, 1.6, 3.6);
-      ctx.fillStyle = "#4a90d9"; ctx.strokeStyle = "#cfe3f7"; ctx.lineWidth = .4;
-      for (const sy of [-1, 1]) { const y0 = sy > 0 ? 1.8 : -7.4; ctx.fillRect(-1.4, y0, 2.8, 5.6); ctx.strokeRect(-1.4, y0, 2.8, 5.6); }
-      ctx.restore();
-      ctx.fillStyle = "rgba(220,255,230,.9)"; ctx.font = "10px ui-monospace, Menlo, Consolas, monospace";
-      ctx.fillText(label, p.x + 11, p.y - 9);
-      dots.push({ x: p.x, y: p.y, r: 8, key: "stations", item: s });
-      continue;
-    }
-    // A little station: a body along the direction of travel, a truss across it, and two pairs of solar wings.
+// The look of the satellites follows PhinD: closed orbit rings that float above the globe (brighter in front, fainter behind),
+// a glow and a small drawn spacecraft on each, and one label per group.
+const CRAFT = { "ISS (ZARYA)": { label: "ISS", kind: "iss", rgb: "190,230,255" },
+  "CSS (TIANHE)": { label: "Tiangong", kind: "tiangong", rgb: "255,214,150" },
+  HST: { label: "Hubble", kind: "hubble", rgb: "190,255,210" } };
+const GROUPS = { starlink: { label: "Starlink", rgb: "205,215,255", a: .2 },
+  nav: { label: "Navigation", rgb: "255,235,160", a: .2, kind: "sat" },
+  satsci: { label: "Weather and science", rgb: "255,190,205", a: .22, kind: "sat" },
+  geo: { label: "Geostationary belt", rgb: "230,190,255", a: .3, kind: "dot" } };
+
+function drawSprite(kind, ang, rgb) {
+  ctx.rotate(ang);
+  if (kind === "iss") {            // a body along the direction of travel, a truss across it, two pairs of solar wings
     ctx.fillStyle = "#e8eef5"; ctx.fillRect(-5, -1.2, 10, 2.4);
     ctx.fillStyle = "#b8c4d2"; ctx.fillRect(-1.2, -8, 2.4, 16);
     ctx.fillStyle = "#4a90d9"; ctx.strokeStyle = "#cfe3f7"; ctx.lineWidth = .4;
     for (const sx of [-3.4, 2.2]) for (const sy of [-1, 1]) {
-      const y0 = sy > 0 ? 2.2 : -8, h = 5.8;
-      ctx.fillRect(sx, y0, 1.2, h); ctx.strokeRect(sx, y0, 1.2, h);
+      const y0 = sy > 0 ? 2.2 : -8;
+      ctx.fillRect(sx, y0, 1.2, 5.8); ctx.strokeRect(sx, y0, 1.2, 5.8);
     }
-    ctx.restore();
-    ctx.fillStyle = "rgba(220,240,255,.9)"; ctx.font = "10px ui-monospace, Menlo, Consolas, monospace";
-    ctx.fillText(label, p.x + 11, p.y - 9);
-    dots.push({ x: p.x, y: p.y, r: 8, key: "stations", item: s });
+  } else if (kind === "tiangong") { // a T of modules with large gold wings
+    ctx.fillStyle = "#f2e6d0"; ctx.fillRect(-5, -1.1, 10, 2.2); ctx.fillRect(-1, -3, 2, 6);
+    ctx.fillStyle = "#d9a441"; ctx.strokeStyle = "#ffe2a8"; ctx.lineWidth = .4;
+    for (const sx of [-4.6, 3.2]) for (const sy of [-1, 1]) {
+      const y0 = sy > 0 ? 1.4 : -7.4;
+      ctx.fillRect(sx, y0, 1.4, 6); ctx.strokeRect(sx, y0, 1.4, 6);
+    }
+  } else if (kind === "hubble") {  // a tube with two wings
+    ctx.fillStyle = "#cfd8e2"; ctx.fillRect(-4.5, -1.8, 9, 3.6);
+    ctx.fillStyle = "#58606a"; ctx.fillRect(3.4, -1.8, 1.1, 3.6);
+    ctx.fillStyle = "#4a90d9"; ctx.strokeStyle = "#cfe3f7"; ctx.lineWidth = .4;
+    for (const sy of [-1, 1]) { const y0 = sy > 0 ? 1.8 : -6.4; ctx.fillRect(-2, y0, 1.8, 4.6); ctx.strokeRect(-2, y0, 1.8, 4.6); }
+  } else if (kind === "sat") {     // a box with two panels
+    ctx.fillStyle = "#d5dbe3"; ctx.fillRect(-1.6, -1.6, 3.2, 3.2);
+    ctx.fillStyle = "#4a90d9";
+    ctx.fillRect(-1, -6, 2, 4); ctx.fillRect(-1, 2, 2, 4);
+  } else {                          // a speck with a panel
+    ctx.fillStyle = `rgb(${rgb})`; ctx.fillRect(-1.1, -.7, 2.2, 1.4);
+    ctx.fillStyle = "rgba(120,170,255,.9)"; ctx.fillRect(-.4, -2.6, .8, 5.2);
+  }
+}
+const SPRITE_SCALE = { iss: 1, tiangong: .95, hubble: .95, sat: .8, dot: 1 };
+
+// One closed orbit, brighter where it is in front of the globe than where it passes behind.
+function drawRing(sky, pts, h, rgb, a) {
+  const q = pts.map(([lo, la]) => sky(lo, la, 0, h));
+  ctx.lineWidth = .8; ctx.lineCap = "round";
+  for (const front of [false, true]) {
+    ctx.strokeStyle = `rgba(${rgb},${front ? a : a * .4})`;
+    ctx.beginPath();
+    let pen = false;
+    for (const p of q) {
+      if (!p.seen || p.front !== front) { pen = false; continue; }
+      if (pen) ctx.lineTo(p.x, p.y); else { ctx.moveTo(p.x, p.y); pen = true; }
+    }
+    ctx.stroke();
+  }
+}
+
+function labelAt(text, p, rgb, a) {
+  ctx.font = "9px ui-monospace, Menlo, Consolas, monospace";
+  const w = ctx.measureText(text).width, flip = p.x + 11 + w > width - 6;
+  ctx.fillStyle = `rgba(${rgb},${a})`; ctx.fillText(text, Math.max(6, flip ? p.x - 11 - w : p.x + 11), p.y - 9);
+}
+
+// A sprite at a satellite, turned along its direction of flight, optionally with a glow.
+function spriteAt(sky, s, kind, rgb, glowR, key) {
+  const p = sky(s.lon, s.lat, s.alt);
+  if (!p.seen || !(p.x > -20 && p.y > -20 && p.x < width + 20 && p.y < height + 20)) return null;
+  const q = s.ahead ? sky(s.ahead[0], s.ahead[1], s.ahead[2], skyHeight(s.alt)) : null;
+  const ang = q ? Math.atan2(q.y - p.y, q.x - p.x) : 0;
+  if (glowR) {
+    const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, glowR);
+    g.addColorStop(0, `rgba(${rgb},.35)`); g.addColorStop(1, `rgba(${rgb},0)`);
+    ctx.fillStyle = g; ctx.fillRect(p.x - glowR, p.y - glowR, 2 * glowR, 2 * glowR);
+  }
+  ctx.save(); ctx.translate(p.x, p.y); ctx.scale(SPRITE_SCALE[kind], SPRITE_SCALE[kind]);
+  drawSprite(kind, ang, rgb);
+  ctx.restore();
+  dots.push({ x: p.x, y: p.y, r: glowR ? 8 : 5, key, item: s });
+  return p;
+}
+
+function drawStations(sky) {
+  if (!LAYERS.stations.on) return;
+  const gmst = satellite.gstime(new Date());
+  ctx.save();
+  for (const s of sats.by.stations) {
+    if (!isFinite(s.lon)) continue;
+    const craft = CRAFT[s.it.n];
+    if (!craft) { spriteAt(sky, s, "dot", "190,230,255", 0, "stations"); continue; }
+    if (state.view === "3d" && s.r) drawRing(sky, planeRing(s, gmst), skyHeight(s.alt), craft.rgb, .5);
+    const p = spriteAt(sky, s, craft.kind, craft.rgb, 16, "stations");
+    if (p) labelAt(craft.label, p, craft.rgb, .85);
+  }
+  ctx.restore();
+}
+
+// The big groups: faint rings for their main orbit planes, then the satellites themselves.
+function drawGroup(key, sky) {
+  const info = GROUPS[key], list = sats.by[key].filter((e) => isFinite(e.lon));
+  if (!list.length) return;
+  const gmst = satellite.gstime(new Date());
+  ctx.save();
+  if (state.view === "3d") {
+    if (key === "geo") drawRing(sky, Array.from({ length: 161 }, (_, i) => [i * 360 / 160 - 180, 0]), skyHeight(35786), info.rgb, info.a);
+    else for (const rep of ringReps(key)) drawRing(sky, planeRing(rep, gmst), skyHeight(rep.alt), info.rgb, info.a);
+  }
+  if (key === "starlink") {
+    const path = new Path2D();
+    for (const e of list) {
+      const p = sky(e.lon, e.lat, e.alt);
+      if (!p.seen || !(p.x > -20 && p.y > -20 && p.x < width + 20 && p.y < height + 20)) continue;
+      path.rect(p.x - .85, p.y - .85, 1.7, 1.7);
+      dots.push({ x: p.x, y: p.y, r: 3, key, item: e });
+    }
+    ctx.fillStyle = `rgb(${info.rgb})`; ctx.globalAlpha = .75; ctx.fill(path); ctx.globalAlpha = 1;
+  } else {
+    let first = null;
+    for (const e of list) { const p = spriteAt(sky, e, info.kind, info.rgb, 0, key); if (p && !first) first = p; }
+    if (first) labelAt(info.label, first, info.rgb, .6);
   }
   ctx.restore();
 }
@@ -396,7 +455,7 @@ function initSats() {
   for (const k of Object.keys(sats.by)) sats.by[k] = [];
   for (const it of doc.items) {
     const layer = it.n === "HST" ? "stations" : SATCAT[it.g]; // Hubble rides with the stations
-    if (layer) sats.by[layer].push({ it, rec: null, lon: NaN, lat: NaN, alt: 0, vel: 0, track: null, trackAt: 0 });
+    if (layer) sats.by[layer].push({ it, small: layer !== "starlink", rec: null, lon: NaN, lat: NaN, alt: 0, vel: 0, });
   }
 }
 
@@ -412,6 +471,12 @@ function place(s, date, gmst) {
   const g = satellite.eciToGeodetic(p.position, gmst);
   s.lon = satellite.degreesLong(g.longitude); s.lat = satellite.degreesLat(g.latitude); s.alt = g.height;
   s.vel = Math.hypot(p.velocity.x, p.velocity.y, p.velocity.z);
+  const { x, y, z } = p.position, v = p.velocity;
+  s.r = [x, y, z]; s.v = [v.x, v.y, v.z];
+  if (s.small) { // a point a little further along the orbit, to turn the sprite the way it is flying
+    const a = satellite.eciToGeodetic({ x: x + v.x * 30, y: y + v.y * 30, z: z + v.z * 30 }, gmst);
+    s.ahead = [satellite.degreesLong(a.longitude), satellite.degreesLat(a.latitude), a.height];
+  }
   return isFinite(s.lon) && isFinite(s.lat);
 }
 
@@ -430,23 +495,46 @@ function stepSats(budgetMs) {
 }
 const satsOn = () => Object.keys(sats.by).some((k) => LAYERS[k].on);
 
-// Where a station's path runs from 45 minutes ago to an hour ahead, refreshed once a minute.
-function trackOf(s, ms) {
-  if (s.track && ms - s.trackAt < 60000) return s.track;
+// The orbit as a closed ring: the plane through the centre of the Earth that holds this satellite's position and velocity.
+function planeRing(s, gmst) {
+  const [x, y, z] = s.r, [vx, vy, vz] = s.v, rm = Math.hypot(x, y, z);
+  const a = [x / rm, y / rm, z / rm];
+  let n = [y * vz - z * vy, z * vx - x * vz, x * vy - y * vx];
+  const nm = Math.hypot(...n); n = n.map((c) => c / nm);
+  const b = [n[1] * a[2] - n[2] * a[1], n[2] * a[0] - n[0] * a[2], n[0] * a[1] - n[1] * a[0]];
   const pts = [];
-  for (let m = -45; m <= 60; m += 1.5) {
-    const d = new Date(ms + m * 60000), p = satellite.propagate(s.rec, d);
-    if (!p || !p.position || !isFinite(p.position.x)) { pts.push(null); continue; }
-    const g = satellite.eciToGeodetic(p.position, satellite.gstime(d));
-    pts.push([satellite.degreesLong(g.longitude), satellite.degreesLat(g.latitude), g.height]);
+  for (let i = 0; i <= 160; i++) {
+    const t = i / 160 * 2 * Math.PI, c = Math.cos(t), d = Math.sin(t);
+    const px = c * a[0] + d * b[0], py = c * a[1] + d * b[1], pz = c * a[2] + d * b[2];
+    pts.push([((Math.atan2(py, px) - gmst) / RAD + 540) % 360 - 180, Math.asin(Math.max(-1, Math.min(1, pz))) / RAD]);
   }
-  s.track = pts; s.trackAt = ms;
   return pts;
+}
+
+// Which orbits to draw for a big group: satellites that share a tilt, a node and a height share a ring.
+const RING_COUNT = { starlink: 14, nav: 14, satsci: 8 };
+const ringCache = {};
+function ringReps(key) {
+  const c = ringCache[key];
+  if (c && Date.now() - c.at < 20000) return c.list;
+  const clusters = new Map();
+  for (const s of sats.by[key]) {
+    if (!s.r || !isFinite(s.lon)) continue;
+    const [x, y, z] = s.r, [vx, vy, vz] = s.v;
+    const n = [y * vz - z * vy, z * vx - x * vz, x * vy - y * vx], nm = Math.hypot(...n);
+    const inc = Math.acos(n[2] / nm) / RAD, node = Math.atan2(n[0], -n[1]) / RAD;
+    const id = [Math.round(inc / 3), Math.round(((node + 360) % 360) / 20) % 18, Math.round(s.alt / 200)].join();
+    const e = clusters.get(id);
+    if (e) e.count++; else clusters.set(id, { s, count: 1 });
+  }
+  const list = [...clusters.values()].sort((p, q) => q.count - p.count).slice(0, RING_COUNT[key] || 6).map((e) => e.s);
+  ringCache[key] = { at: Date.now(), list };
+  return list;
 }
 
 // How far above the surface an orbit is drawn, as a fraction of the globe's radius. Not to scale: real heights run
 // from 400 km to 36,000 km, so they are placed on a log scale between a few fixed marks to keep every belt on screen.
-const SKY_MARKS = [[300, .11], [420, .14], [700, .18], [2000, .22], [20200, .31], [35786, .4]];
+const SKY_MARKS = [[250, .08], [420, .14], [550, .16], [700, .19], [2000, .23], [20200, .30], [35786, .40]];
 function skyHeight(alt) {
   if (alt <= SKY_MARKS[0][0]) return SKY_MARKS[0][1] * Math.max(alt, 0) / SKY_MARKS[0][0];
   for (let i = 1; i < SKY_MARKS.length; i++) {
@@ -461,8 +549,8 @@ function makeSky(proj) {
   if (state.view === "2d") return (lon, lat) => { const p = proj([lon, lat]); return p ? { x: p[0], y: p[1], seen: true, front: true } : null; };
   const R = proj.scale(), [cx, cy] = proj.translate(), l0 = center[0] * RAD, p0 = center[1] * RAD;
   const sp = Math.sin(p0), cp = Math.cos(p0);
-  return (lon, lat, alt = 0) => {
-    const la = lat * RAD, dl = lon * RAD - l0, k = 1 + skyHeight(alt);
+  return (lon, lat, alt = 0, h = skyHeight(alt)) => {
+    const la = lat * RAD, dl = lon * RAD - l0, k = 1 + h;
     const x = Math.cos(la) * Math.sin(dl), y = cp * Math.sin(la) - sp * Math.cos(la) * Math.cos(dl);
     const z = sp * Math.sin(la) + cp * Math.cos(la) * Math.cos(dl);
     // Hidden only while it is behind the globe's disc.
@@ -686,7 +774,7 @@ function spaceRows() {
   const rows = [];
   for (const s of sats.by.stations) {
     if (!isFinite(s.lon)) continue;
-    const major = MAJOR[s.it.n];
+    const major = CRAFT[s.it.n];
     rows.push({ key: "stations", order: major ? 0 : 1, item: { title: major ? `${s.it.n}` : s.it.n, url: n2yo(s.it.id), ref: s,
       note: `${Math.round(s.alt)} km up · ${s.vel.toFixed(2)} km/s · over ${fmtPos(s.lat, s.lon)}`, where: [s.lon, s.lat] } });
   }
