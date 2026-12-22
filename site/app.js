@@ -14,7 +14,7 @@ const LAYERS = {
   starlink:    { src: "satellites", label: "Starlink", color: "#aab6c6", on: false, sat: true },
   geo:         { src: "satellites", label: "Geostationary belt", color: "#d2a8ff", on: false, sat: true },
   aurora:      { src: "spaceweather", label: "Aurora forecast", color: "#5be37d", on: true },
-  aircraft:    { label: "Aircraft (snapshot)", color: "#d0d8e2", on: false, group: "Traffic and infrastructure" },
+  aircraft:    { label: "Aircraft", color: "#d0d8e2", on: false, group: "Traffic and infrastructure" },
   datacenters: { label: "Data centers", color: "#5ec8ff", on: false },
   night:       { label: "Day / night", color: "#46576b", on: true, group: "Display" },
 };
@@ -741,6 +741,7 @@ function ago(time) {
 function layerCount(key) {
   const layer = LAYERS[key];
   if (layer.sat) return sats.by[key].length;
+  if (key === "aircraft") return aircraftNow().length;
   return key === "night" || key === "aurora" ? null : visible(key).length;
 }
 
@@ -760,7 +761,10 @@ function renderLayers() {
     dot.style.background = layer.color;
     label.append(input, dot, el("span", layer.label));
     const count = layerCount(key);
-    if (count != null) label.append(el("span", count.toLocaleString("en"), { class: "n" }));
+    const stale = key === "aircraft" && count === 0 && state.data.aircraft?.items?.length;
+    if (stale) label.title = "The aircraft snapshot is more than two hours old, so the planes are hidden until the next update.";
+    if (count != null) label.append(el("span", stale ? "old data" : count.toLocaleString("en"), { class: "n" }));
+    if (key === "aircraft") label.title = label.title || "Hourly snapshot from OpenSky. Planes are moved along their heading, so positions are estimates, not live.";
     const head = layer.group && layer.group !== group ? [el("h3", layer.group)] : [];
     group = layer.group || group;
     return [...head, label];

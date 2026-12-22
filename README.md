@@ -32,7 +32,7 @@ how does a static site stay up to date without a backend?
 - **Globe or flat map.** A 3D globe that turns slowly, or a 2D projection. Zoom is anchored to the cursor, and 24 h, 7 d and 30 d filters apply to timed events.
 - **Hazards.** Earthquakes (M2.5+), open natural events, WHO outbreak reports, cyclones, volcanic eruptions and wildfire alerts.
 - **Space.** Stations (ISS and Tiangong) and the Hubble Space Telescope with orbit tracks, weather, science and Earth-observation satellites, navigation satellites, the geostationary belt and about 11,000 Starlink satellites. Heights are not to scale, but their order is kept. An aurora forecast overlay and a Space tab with Kp index, NOAA scales and solar flares.
-- **Traffic and infrastructure.** An hourly aircraft snapshot and about 5,000 data centers.
+- **Traffic and infrastructure.** An aircraft snapshot (hourly, estimated positions) and about 5,000 data centers.
 - **Hover a dot** for a card with the key facts and a link to the original source.
 - **Feeds.** Events, Space, News, Tech and Research tabs. **Show** centres the map on an item.
 - **Day and night** shaded from the real clock, and a **Past days** trend built from daily summaries.

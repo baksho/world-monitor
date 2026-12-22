@@ -2,7 +2,8 @@ name: Update and deploy
 
 on:
   schedule:
-    - cron: "17 * * * *"
+    # GitHub often delays or drops scheduled runs, so ask twice an hour; sources keep their own minimum ages.
+    - cron: "7,37 * * * *"
   workflow_dispatch:
   push:
     branches: [main]
