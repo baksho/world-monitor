@@ -70,3 +70,18 @@ footer a { color: var(--dim); }
   #status { flex-basis: 100%; order: 1; }
   #mapwrap { height: 46vh; }
 }
+
+/* Corner readouts over the map */
+.hud { position: absolute; z-index: 1; width: 156px; padding: 8px 10px; background: rgba(11,16,23,.55); border: 1px solid #223040; border-radius: 10px; backdrop-filter: blur(6px); pointer-events: none; font-size: 11px; line-height: 1.45; color: var(--dim); }
+.hud .k { font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); margin-bottom: 2px; }
+.hud .big { font-size: 20px; line-height: 1.2; color: var(--text); font-variant-numeric: tabular-nums; }
+.hud .hi { color: var(--text); }
+.hud .clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hud .kp { display: flex; gap: 2px; margin: 3px 0 4px; }
+.hud .kp i { flex: 1; height: 5px; border-radius: 2px; background: #223040; }
+.hud.tl { left: 10px; top: 10px; }
+.hud.tr { right: 10px; top: 96px; }
+.hud.bl { left: 10px; bottom: 10px; }
+.hud.br { right: 50px; bottom: 10px; }
+@container (max-width: 359px) { .hud { display: none; } }
+@media (max-width: 600px) { .hud { display: none; } }

@@ -71,6 +71,68 @@ const projection = () => {
   return p.translate([width / 2, height - y]);
 };
 
+// ---------- the sky behind the globe ----------
+// Stars in three layers that drift by different amounts as the globe turns (parallax), a faint
+// Milky Way band, two dim nebula clouds and the sun as a glow in its real direction.
+const subsolar = (date) => { const a = antisolar(date); return [a[0] > 0 ? a[0] - 180 : a[0] + 180, -a[1]]; };
+const SKY_STARS = (() => {
+  let seed = 98765;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const gauss = () => (rnd() + rnd() + rnd() + rnd() - 2) / 2;
+  const stars = [];
+  for (let i = 0; i < 420; i++) stars.push({ x: rnd(), y: rnd(), r: .3 + rnd() * .8, a: .1 + rnd() * .5, layer: i % 3, band: false });
+  for (let i = 0; i < 380; i++) stars.push({ x: rnd(), y: .5 + gauss() * .16, along: rnd(), r: .25 + rnd() * .5, a: .08 + rnd() * .3, layer: 0, band: true });
+  return stars;
+})();
+const PARALLAX = [.05, .14, .3]; // pixels per degree of rotation, far to near
+function drawSky(g, proj, R, gcx, gcy) {
+  const diag = Math.hypot(width, height), shiftX = -center[0], shiftY = center[1];
+  const wrap = (v, size) => ((v % size) + size) % size;
+  // Nebula clouds and the Milky Way band, drifting slowest.
+  const cloud = (fx, fy, radius, rgb, alpha) => {
+    const x = wrap(fx * width + shiftX * .08 * 3, width * 1.4) - width * .2, y = fy * height + shiftY * .08;
+    const gr = g.createRadialGradient(x, y, 0, x, y, radius);
+    gr.addColorStop(0, `rgba(${rgb},${alpha})`); gr.addColorStop(1, `rgba(${rgb},0)`);
+    g.fillStyle = gr; g.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+  };
+  cloud(.12, .78, diag * .38, "120,70,200", .09);
+  cloud(.88, .22, diag * .34, "40,150,190", .08);
+  g.save();
+  g.translate(width / 2 + shiftX * .1, height / 2 + shiftY * .1);
+  g.rotate(-.55);
+  const bw = Math.min(width, height) * .34, band = g.createLinearGradient(0, -bw, 0, bw);
+  band.addColorStop(0, "rgba(160,180,255,0)"); band.addColorStop(.38, "rgba(160,180,255,.05)");
+  band.addColorStop(.5, "rgba(215,195,255,.11)"); band.addColorStop(.62, "rgba(160,180,255,.05)"); band.addColorStop(1, "rgba(160,180,255,0)");
+  g.fillStyle = band; g.fillRect(-diag, -bw, diag * 2, bw * 2);
+  g.restore();
+  // Stars, batched by brightness.
+  const buckets = [new Path2D(), new Path2D(), new Path2D(), new Path2D()];
+  const alphas = [.15, .3, .45, .65];
+  const cos = Math.cos(-.55), sin = Math.sin(-.55), bwHalf = bw * 2;
+  for (const s of SKY_STARS) {
+    let x, y;
+    if (s.band) {
+      const u = (s.along - .5) * diag * 2, v = (s.y - .5) * bwHalf * 1.6;
+      x = width / 2 + shiftX * .1 + u * cos - v * sin; y = height / 2 + shiftY * .1 + u * sin + v * cos;
+    } else {
+      x = wrap(s.x * width + shiftX * PARALLAX[s.layer] * 3, width); y = wrap(s.y * height + shiftY * PARALLAX[s.layer], height);
+    }
+    if (x < -2 || y < -2 || x > width + 2 || y > height + 2) continue;
+    const bi = Math.min(3, Math.floor(s.a * 6));
+    buckets[bi].moveTo(x + s.r, y); buckets[bi].arc(x, y, s.r, 0, 2 * Math.PI);
+  }
+  buckets.forEach((p, i) => { g.fillStyle = `rgba(205,228,255,${alphas[i]})`; g.fill(p); });
+  // The sun: a warm glow in its direction on screen. It is brightest behind the globe, where it rims the edge.
+  const [rl, rp] = d3.geoRotation(proj.rotate())(subsolar(new Date())).map((d) => d * RAD);
+  const sx = Math.cos(rp) * Math.sin(rl), sy = -Math.sin(rp), sz = Math.cos(rp) * Math.cos(rl);
+  const reach = Math.max(width, height) * .62, px = gcx + sx * reach, py = gcy + sy * reach;
+  const power = .75 + .25 * (1 - sz) / 2, radius = Math.min(width, height) * (.5 + .25 * (1 - sz) / 2);
+  const sun = g.createRadialGradient(px, py, 0, px, py, radius);
+  sun.addColorStop(0, `rgba(255,244,214,${.7 * power})`); sun.addColorStop(.12, `rgba(255,214,150,${.3 * power})`);
+  sun.addColorStop(.45, `rgba(255,150,80,${.09 * power})`); sun.addColorStop(1, "rgba(255,130,60,0)");
+  g.fillStyle = sun; g.fillRect(px - radius, py - radius, radius * 2, radius * 2);
+}
+
 let baseCv = null, baseKey = "";
 function drawBase(g, proj, turning) {
   const path = d3.geoPath(proj, g);
@@ -78,14 +140,7 @@ function drawBase(g, proj, turning) {
   const stroke = (shape, color, w) => { g.beginPath(); path(shape); g.strokeStyle = color; g.lineWidth = w; g.stroke(); };
   const globe3d = state.view === "3d", R = proj.scale(), [gcx, gcy] = proj.translate();
   if (globe3d) {
-    // A few faint stars in the sky behind the globe.
-    let seed = 12345;
-    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    for (let i = 0; i < 170; i++) {
-      const sx = rnd() * width, sy = rnd() * height, sr = .3 + rnd() * .7, sa = .12 + rnd() * .45;
-      g.fillStyle = `rgba(200,225,255,${sa})`;
-      g.beginPath(); g.arc(sx, sy, sr, 0, 2 * Math.PI); g.fill();
-    }
+    drawSky(g, proj, R, gcx, gcy);
     // Atmosphere: a soft halo just outside the edge, drawn first so the globe sits in front of it.
     const w = Math.min(R * .12, 26), halo = g.createRadialGradient(gcx, gcy, R, gcx, gcy, R + w);
     halo.addColorStop(0, "rgba(94,200,255,.55)");
@@ -1048,6 +1103,53 @@ getJSON("vendor/countries-50m.json").then((topology) => {
 }).catch(() => { $("status").textContent = "The map outline could not be loaded."; });
 
 loadData().then(loadLiveQuakes);
+// ---------- corner readouts ----------
+const pad2 = (n) => String(n).padStart(2, "0");
+const setText = (id, text) => { const n = $(id); if (n && n.textContent !== text) n.textContent = text; };
+function renderHud() {
+  const now = new Date();
+  setText("h-clock", `${pad2(now.getUTCHours())}:${pad2(now.getUTCMinutes())}:${pad2(now.getUTCSeconds())}`);
+  setText("h-date", now.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }));
+  const sub = subsolar(now);
+  setText("h-sun", `Sun over ${fmtPos(sub[1], sub[0])}`);
+  // ISS
+  const iss = sats.by.stations.find((s) => s.it.n === "ISS (ZARYA)");
+  if (iss && isFinite(iss.lon)) {
+    const over = land && d3.geoContains(land, [iss.lon, iss.lat]) ? "land" : "open water";
+    const horizon = Math.PI / 2 + Math.acos(6371 / (6371 + iss.alt));
+    const sunlit = d3.geoDistance([iss.lon, iss.lat], sub) < horizon;
+    setText("h-iss1", `${Math.round(iss.alt)} km up · ${(iss.vel * 3600).toLocaleString("en", { maximumFractionDigits: 0 })} km/h`);
+    setText("h-iss2", fmtPos(iss.lat, iss.lon));
+    setText("h-iss3", `Over ${over} · ${sunlit ? "sunlit" : "in shadow"}`);
+  } else { setText("h-iss1", "Locating..."); setText("h-iss2", ""); setText("h-iss3", ""); }
+  // Space weather
+  const sw = state.data.spaceweather?.items || [];
+  const kp = sw.filter((i) => i.kind === "kp").at(-1);
+  const flare = sw.filter((i) => i.kind === "flare").at(-1), aur = sw.find((i) => i.kind === "aurora");
+  const bar = $("h-kpbar");
+  if (bar) {
+    if (!bar.children.length) for (let i = 0; i < 9; i++) bar.append(el("i"));
+    [...bar.children].forEach((c, i) => {
+      const on = kp && i < Math.round(kp.value), tone = i < 4 ? "#5be37d" : i < 6 ? "#ffd23f" : "#ff6b5e";
+      c.style.background = on ? tone : "#223040";
+    });
+  }
+  setText("h-kp", kp ? `Kp ${kp.value.toFixed(1)} · ${kpWord(kp.value)}` : "No data");
+  setText("h-flare", flare ? `Last flare ${flare.class} · ${ago(flare.time)}` : sw.length ? "No flares this week" : "");
+  const top = aur ? Math.max(...aur.points.map((p) => p[2])) : null;
+  setText("h-aur", top != null ? `Aurora chance up to ${Math.round(top)}%` : "");
+  // Earthquakes in the chosen range
+  const qs = visible("quakes"), range = state.days === 1 ? "24 hours" : `${state.days} days`;
+  setText("h-qk", `Quakes, last ${range}`);
+  setText("h-qn", qs.length ? qs.length.toLocaleString("en") : "-");
+  if (qs.length) {
+    const big = qs.reduce((m, q) => (q.mag > m.mag ? q : m));
+    setText("h-qmax", `Strongest M ${big.mag.toFixed(1)}`);
+    setText("h-qplace", (big.title || "").replace(/^M\s*[\d.]+\s*-\s*/, ""));
+  } else { setText("h-qmax", ""); setText("h-qplace", ""); }
+}
+setInterval(renderHud, 1000);
+
 setInterval(loadData, 10 * 60000);
 setInterval(loadLiveQuakes, 5 * 60000);
 setInterval(redraw, 60000);

@@ -39,6 +39,10 @@
         <button data-view="3d" title="Rotating globe"  aria-pressed="true" data-label="3D">3D</button>
       </div>
     </div>
+    <div class="hud tl" aria-hidden="true"><div class="k">Universal time</div><div class="big" id="h-clock">--:--:--</div><div class="s" id="h-date"></div><div class="s" id="h-sun"></div></div>
+    <div class="hud tr" title="Space weather from NOAA SWPC" aria-hidden="true"><div class="k">Space weather</div><div class="kp" id="h-kpbar"></div><div class="s" id="h-kp"></div><div class="s" id="h-flare"></div><div class="s" id="h-aur"></div></div>
+    <div class="hud bl" title="International Space Station, positions calculated from CelesTrak orbital elements" aria-hidden="true"><div class="k">ISS right now</div><div class="s hi" id="h-iss1"></div><div class="s" id="h-iss2"></div><div class="s" id="h-iss3"></div></div>
+    <div class="hud br" title="Earthquakes M2.5+ from USGS, for the selected time range" aria-hidden="true"><div class="k" id="h-qk">Quakes</div><div class="big" id="h-qn">-</div><div class="s hi" id="h-qmax"></div><div class="s clip" id="h-qplace"></div></div>
     <div class="zoom">
       <button id="spin" aria-label="Turn the globe slowly" title="Slow spin" aria-pressed="true">&#8635;</button>
       <button id="zin" title="Zoom in"  aria-label="Zoom in">+</button>
