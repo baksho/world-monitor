@@ -537,18 +537,26 @@ def fetch_gdacs():
     return items
 
 
+FIRMS_SOURCES = ("VIIRS_SNPP_NRT", "VIIRS_NOAA20_NRT", "VIIRS_NOAA21_NRT", "MODIS_NRT")
+
+
 def fetch_hotspots():
-    # The keyless global file has come back header-only; a free FIRMS MAP_KEY (repo secret) uses the area API.
     key = os.environ.get("FIRMS_MAP_KEY", "").strip()
-    url = (f"https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/VIIRS_SNPP_NRT/world/1" if key
-           else "https://firms.modaps.eosdis.nasa.gov/data/active_fire/suomi-npp-viirs-c2/csv/SUOMI_VIIRS_C2_Global_24h.csv")
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=180) as response:
-        body = response.read().decode("utf-8", "replace")
-    items = parse_hotspots(io.StringIO(body, newline=""))
-    if not items:  # say what came back (never the key), so a bad key or a limit is visible on the page
-        raise ValueError(f"FIRMS returned {len(body)} bytes: " + " ".join(body[:160].replace(key, "***" if key else "").split()))
-    return items
+    if not key:  # the keyless global file has come back header-only; a free FIRMS MAP_KEY (repo secret) uses the area API
+        urls = [("global file", "https://firms.modaps.eosdis.nasa.gov/data/active_fire/suomi-npp-viirs-c2/csv/SUOMI_VIIRS_C2_Global_24h.csv")]
+    else:
+        urls = [(name, f"https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/{name}/world/1") for name in FIRMS_SOURCES]
+    seen = []
+    for name, url in urls:
+        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(request, timeout=180) as response:
+            body = response.read().decode("utf-8", "replace")
+        items = parse_hotspots(io.StringIO(body, newline=""))
+        if items:
+            return items
+        # Say what came back (never the key), so a bad key, a limit or an empty feed is visible on the page.
+        seen.append(f"{name}: {len(body)} bytes " + " ".join(body[:70].replace(key, "***" if key else "").split()))
+    raise ValueError("FIRMS gave no rows. " + "; ".join(seen))
 
 
 def fetch_aircraft():
