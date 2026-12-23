@@ -82,7 +82,7 @@ const SKY_STARS = (() => {
   const gauss = () => (rnd() + rnd() + rnd() + rnd() - 2) / 2;
   const stars = [];
   for (let i = 0; i < 420; i++) stars.push({ x: rnd(), y: rnd(), r: .3 + rnd() * .8, a: .1 + rnd() * .5, layer: i % 3, band: false });
-  for (let i = 0; i < 380; i++) stars.push({ x: rnd(), y: .5 + gauss() * .16, along: rnd(), r: .25 + rnd() * .5, a: .08 + rnd() * .3, layer: 0, band: true });
+  for (let i = 0; i < 380; i++) stars.push({ x: rnd(), y: .5 + gauss() * .16, along: rnd(), r: .25 + rnd() * .5, a: .12 + rnd() * .4, layer: 0, band: true });
   return stars;
 })();
 const PARALLAX = [.05, .14, .3]; // pixels per degree of rotation, far to near
@@ -101,10 +101,15 @@ function drawSky(g, proj, R, gcx, gcy) {
   g.save();
   g.translate(width / 2 + shiftX * .1, height / 2 + shiftY * .1);
   g.rotate(-.55);
-  const bw = Math.min(width, height) * .34, band = g.createLinearGradient(0, -bw, 0, bw);
-  band.addColorStop(0, "rgba(160,180,255,0)"); band.addColorStop(.38, "rgba(160,180,255,.05)");
-  band.addColorStop(.5, "rgba(215,195,255,.11)"); band.addColorStop(.62, "rgba(160,180,255,.05)"); band.addColorStop(1, "rgba(160,180,255,0)");
+  const bw = Math.min(width, height) * .46, band = g.createLinearGradient(0, -bw, 0, bw);
+  for (const [t, al] of [[0, 0], [.12, .012], [.24, .04], [.36, .1], [.44, .16], [.5, .2], [.56, .16], [.64, .1], [.76, .04], [.88, .012], [1, 0]])
+    band.addColorStop(t, `rgba(${t > .3 && t < .7 ? "210,198,255" : "160,180,255"},${al})`);
   g.fillStyle = band; g.fillRect(-diag, -bw, diag * 2, bw * 2);
+  // A brighter, warmer core that fades toward both ends, and a thin dark dust lane through it.
+  const along = g.createRadialGradient(0, 0, 0, 0, 0, diag * .8);
+  along.addColorStop(0, "rgba(255,225,190,.16)"); along.addColorStop(.5, "rgba(255,225,190,.06)"); along.addColorStop(1, "rgba(255,225,190,0)");
+  g.save(); g.scale(1, .3); g.fillStyle = along; g.fillRect(-diag, -diag, diag * 2, diag * 2); g.restore();
+  g.fillStyle = "rgba(5,8,14,.28)"; g.beginPath(); g.ellipse(-diag * .1, bw * .06, diag * .55, bw * .05, 0, 0, 2 * Math.PI); g.fill();
   g.restore();
   // Stars, batched by brightness.
   const buckets = [new Path2D(), new Path2D(), new Path2D(), new Path2D()];
