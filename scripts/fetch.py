@@ -601,7 +601,8 @@ def run_source(name, fetcher, min_age_hours, may_be_empty, previous, moment=None
     moment = moment or now()
     if previous and previous.get("ok") and previous.get("fetched_at"):
         age = moment - parse_iso(previous["fetched_at"])
-        if age < timedelta(hours=min_age_hours):
+        thin = name == "hotspots" and len(previous.get("items", [])) < 500  # a near-empty FIRMS pull is retried at once
+        if age < timedelta(hours=min_age_hours) and not thin:
             return previous
     try:
         items = fetcher(previous) if getattr(fetcher, "wants_previous", False) else fetcher()
