@@ -109,7 +109,7 @@ Then open <http://localhost:8000>. Python uses only the standard library, and th
 
 ## Built with
 
-HTML, CSS and vanilla JavaScript on a canvas, with d3, topojson-client satellite.js and astronomy-engine for the Sun, Moon and planets (all vendored
+HTML, CSS and vanilla JavaScript on a canvas, with d3, topojson-client, satellite.js and astronomy-engine for the Sun, Moon and planets (all vendored
 in `site/vendor/`, with their licences). Data collection is stdlib Python. Deployed with GitHub Actions to GitHub Pages.
 
 ## Contributors
