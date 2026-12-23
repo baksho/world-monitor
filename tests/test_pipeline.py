@@ -244,9 +244,10 @@ class NewSources(unittest.TestCase):
     def test_snow_keeps_only_cells_that_are_snowing(self):
         points = [[60, 10], [46, 8], [10, 20], [50, 50]]
         answers = [{"current": {"snowfall": 0.4, "temperature_2m": -2.34}}, {"current": {"snowfall": 0.0, "temperature_2m": 1}},
-                   None, {"current": {"snowfall": 1.2}}]
-        items = fetch.parse_snow(points, answers)
-        self.assertEqual(items, [{"lat": 50, "lon": 50, "s": 1.2, "t": None}, {"lat": 60, "lon": 10, "s": 0.4, "t": -2.3}])
+                   None, {"current": {"snowfall": 1.2}}, {"current": {"snowfall": 0.0, "weather_code": 73}}]
+        items = fetch.parse_snow(points + [[70, 70]], answers)
+        self.assertEqual(items, [{"lat": 50, "lon": 50, "s": 1.2, "t": None}, {"lat": 60, "lon": 10, "s": 0.4, "t": -2.3},
+                                 {"lat": 70, "lon": 70, "s": 0.05, "t": None}])
 
     def test_aircraft_only_airborne_with_heading(self):
         up = ["abc123", "DLH123  ", "Germany", 0, 0, 8.5, 50.0, 10000, False, 230.4, 87.2]

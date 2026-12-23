@@ -850,7 +850,7 @@ function describe({ key, item }) {
       meta: [GROUP_LABEL[item.it.g], `${Math.round(item.alt)} km up`, `${item.vel.toFixed(2)} km/s`].join(" · ") };
   }
   if (key === "hotspots") return { title: "Fire hotspots", url: "", meta: `NASA FIRMS · ${plural(item.n, "detection")} in this half-degree cell · strongest ${item.frp} MW` };
-  if (key === "snow") return { title: "Snowfall", url: "", meta: `Open-Meteo · ${item.s} cm in the last hour` + (item.t == null ? "" : ` · ${item.t}°C`) + " · model value for a 4° grid cell" };
+  if (key === "snow") return { title: "Snowfall", url: "", meta: `Open-Meteo · about ${item.s} cm of snowfall in the latest model step` + (item.t == null ? "" : ` · ${item.t}°C`) + " · model value for a 4° grid cell" };
   if (key === "aircraft") return { title: item.c || item.i, url: "", meta: "OpenSky · estimated position from the hourly snapshot" };
   const note = item.note || item.category || (item.alert ? `${item.alert} alert` + (item.country ? ` · ${item.country}` : "") : "");
   return { title: item.title, url: item.url, meta: [srcName(key) || "OpenStreetMap", note, item.time && ago(item.time)].filter(Boolean).join(" · ") };
@@ -905,7 +905,7 @@ const LAYER_INFO = {
   storms: "Tropical cyclones from the Global Disaster Alert and Coordination System.",
   volcanoes: "Volcanic eruption alerts from the Global Disaster Alert and Coordination System.",
   wildfires: "Large wildfire alerts from the Global Disaster Alert and Coordination System.",
-  snow: "Where it is snowing now: modelled snowfall (cm in the last hour) on a 4 degree grid over land, excluding Antarctica. Not station measurements.",
+  snow: "Where it is snowing now: modelled snowfall on a 4 degree grid over land, excluding Antarctica. Not station measurements.",
   hotspots: "Heat detections from satellites, grouped into grid cells. Each is a likely fire, not a confirmed one.",
   stations: "The ISS, Tiangong and the Hubble Space Telescope, with their orbits. Orbit heights are not to scale.",
   satsci: "Weather, science and Earth observation satellites.",

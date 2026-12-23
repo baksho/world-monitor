@@ -5,6 +5,11 @@ on:
     # GitHub often delays or drops scheduled runs, so ask twice an hour; sources keep their own minimum ages.
     - cron: "7,37 * * * *"
   workflow_dispatch:
+    inputs:
+      refetch:
+        description: Comma-separated sources to refetch now, ignoring their minimum age (for example snow,hotspots)
+        required: false
+        default: ""
   push:
     branches: [main]
 
@@ -38,6 +43,7 @@ jobs:
         run: python scripts/fetch.py
         env:
           PREVIOUS_URL: ${{ steps.pages.outputs.base_url }}/data
+          REFETCH: ${{ github.event.inputs.refetch }}
           FIRMS_MAP_KEY: ${{ secrets.FIRMS_MAP_KEY || secrets.FIRMS_MAPS_KEY }}
       - name: Update daily history
         run: |

@@ -571,15 +571,21 @@ def fetch_hotspots():
 
 
 # ---- snowfall (Open-Meteo current conditions on a 4 degree grid over land)
-def parse_snow(points, answers, minimum=0.05):
+SNOW_CODES = {71, 73, 75, 77, 85, 86}  # WMO codes for snow, snow grains and snow showers
+
+
+def parse_snow(points, answers, minimum=0.01):
     """points: [[lat, lon], ...]; answers: the matching Open-Meteo 'current' objects, or None where a chunk failed."""
     items = []
     for (lat, lon), answer in zip(points, answers):
         try:
             cm = float(answer["current"]["snowfall"])
             temp = answer["current"].get("temperature_2m")
+            code = answer["current"].get("weather_code")
         except (KeyError, TypeError, ValueError):
             continue
+        if code in SNOW_CODES:
+            cm = max(cm, 0.05)  # the weather says snow even when the amount rounds to nothing
         if cm >= minimum and valid_point(lon, lat):
             items.append({"lat": lat, "lon": lon, "s": round(cm, 2), "t": None if temp is None else round(float(temp), 1)})
     items.sort(key=lambda i: -i["s"])
@@ -592,7 +598,7 @@ def fetch_snow(chunk=100):
     for start in range(0, len(points), chunk):
         part = points[start:start + chunk]
         url = ("https://api.open-meteo.com/v1/forecast?latitude=" + ",".join(str(p[0]) for p in part)
-               + "&longitude=" + ",".join(str(p[1]) for p in part) + "&current=snowfall,temperature_2m&timezone=UTC")
+               + "&longitude=" + ",".join(str(p[1]) for p in part) + "&current=snowfall,temperature_2m,weather_code&timezone=UTC")
         try:
             body = json.loads(http_get(url, timeout=60))
             body = body if isinstance(body, list) else [body]
@@ -648,7 +654,8 @@ def run_source(name, fetcher, min_age_hours, may_be_empty, previous, moment=None
     if previous and previous.get("ok") and previous.get("fetched_at"):
         age = moment - parse_iso(previous["fetched_at"])
         thin = name == "hotspots" and len(previous.get("items", [])) < 500  # a near-empty FIRMS pull is retried at once
-        if age < timedelta(hours=min_age_hours) and not thin:
+        forced = name in [n.strip() for n in os.environ.get("REFETCH", "").split(",")]  # set by a manual run
+        if age < timedelta(hours=min_age_hours) and not thin and not forced:
             return previous
     try:
         items = fetcher(previous) if getattr(fetcher, "wants_previous", False) else fetcher()
