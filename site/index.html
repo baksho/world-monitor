@@ -28,25 +28,27 @@
     <div id="tip" hidden></div>
     <div class="mapctl" id="mapctl">
       <div class="seg" role="group" aria-label="Time range">
-        <span class="pill" aria-hidden="true"></span>
+        <span class="pill"></span>
         <button data-days="1" title="Show the last 24 hours"  aria-pressed="false" data-label="24h">24h</button>
         <button data-days="7" title="Show the last 7 days"  aria-pressed="true" data-label="7d">7d</button>
         <button data-days="30" title="Show the last 30 days"  aria-pressed="false" data-label="30d">30d</button>
       </div>
       <div class="seg" role="group" aria-label="Projection">
-        <span class="pill" aria-hidden="true"></span>
+        <span class="pill"></span>
         <button data-view="2d" title="Flat world map"  aria-pressed="false" data-label="2D">2D</button>
         <button data-view="3d" title="Rotating globe"  aria-pressed="true" data-label="3D">3D</button>
       </div>
     </div>
-    <div class="hud tl" aria-hidden="true"><div class="k">Universal time</div><div class="big" id="h-clock">--:--:--</div><div class="s" id="h-date"></div><div class="s" id="h-sun"></div></div>
-    <div class="hud tr" title="Space weather from NOAA SWPC" aria-hidden="true"><div class="k">Space weather</div><div class="kp" id="h-kpbar"></div><div class="s" id="h-kp"></div><div class="s" id="h-flare"></div><div class="s" id="h-aur"></div></div>
-    <div class="hud bl" title="International Space Station, positions calculated from CelesTrak orbital elements" aria-hidden="true"><div class="k">ISS right now</div><div class="s hi" id="h-iss1"></div><div class="s" id="h-iss2"></div><div class="s hi" id="h-iss3"></div><div class="s" id="h-iss4"></div></div>
-    <div class="hud br" title="Earthquakes M2.5+ from USGS, for the selected time range" aria-hidden="true"><div class="k" id="h-qk">Quakes</div><div class="big" id="h-qn">-</div><div class="s hi" id="h-qmax"></div><div class="s clip" id="h-qplace"></div></div>
+    <div class="hud tl" data-panel="time"><div class="k">Universal time</div><div class="big" id="h-clock">--:--:--</div><div class="s" id="h-date"></div><div class="s" id="h-sun"></div></div>
+    <div class="hud tr" data-panel="weather" title="Space weather from NOAA SWPC"><div class="k">Space weather</div><div class="kp" id="h-kpbar"></div><div class="s" id="h-kp"></div><div class="s" id="h-flare"></div><div class="s" id="h-aur"></div></div>
+    <div class="hud bl" data-panel="iss" title="International Space Station, positions calculated from CelesTrak orbital elements"><div class="k">ISS right now</div><div class="s hi" id="h-iss1"></div><div class="s" id="h-iss2"></div><div class="s hi" id="h-iss3"></div><div class="s" id="h-iss4"></div></div>
+    <div class="hud br" data-panel="quakes" title="Earthquakes M2.5+ from USGS, for the selected time range"><div class="k" id="h-qk">Quakes</div><div class="big" id="h-qn">-</div><div class="s hi" id="h-qmax"></div><div class="s clip" id="h-qplace"></div></div>
+    <div class="hud ticker" data-panel="ticker" aria-label="Latest events"><span class="live"><i></i>Live</span><div class="t-wrap"><div class="t-track" id="t-track"></div></div></div>
     <div class="zoom">
       <button id="spin" aria-label="Turn the globe slowly" title="Slow spin" aria-pressed="true">&#8635;</button>
       <button id="zin" title="Zoom in"  aria-label="Zoom in">+</button>
       <button id="zout" title="Zoom out"  aria-label="Zoom out">−</button>
+      <button id="panels-reset" title="Put the floating panels back where they started" aria-label="Reset panel layout">&#9638;</button>
       <button id="reset" title="Reset the view"  aria-label="Reset view">⟲</button>
     </div>
   </section>

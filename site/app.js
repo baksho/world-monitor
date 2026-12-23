@@ -403,6 +403,7 @@ function draw() {
     ctx.fillStyle = CORE[type];
     ctx.fill();
   }
+  drawAmbient(sky, proj, facing);
   if (LAYERS.stations.on) drawStations(sky);
   const sel = state.selected && dots.find((d) => d.item === state.selected);
   if (sel) {
@@ -414,6 +415,133 @@ function draw() {
   }
 }
 
+
+// ---------- ambient connections and new-event ripples ----------
+// A calm "live" layer: thin arcs run from the strongest recent quake to the three nearest big cities and to the point
+// under the ISS, and a ring spreads where a new event has just arrived. It adds no data of its own.
+const CITIES = [["Tokyo", 35.7, 139.7], ["Delhi", 28.6, 77.2], ["Shanghai", 31.2, 121.5], ["Sao Paulo", -23.6, -46.6], ["Mexico City", 19.4, -99.1],
+  ["Cairo", 30.0, 31.2], ["Mumbai", 19.1, 72.9], ["Beijing", 39.9, 116.4], ["Dhaka", 23.8, 90.4], ["New York", 40.7, -74.0], ["Karachi", 24.9, 67.0],
+  ["Istanbul", 41.0, 29.0], ["Lagos", 6.5, 3.4], ["Manila", 14.6, 121.0], ["Jakarta", -6.2, 106.8], ["Los Angeles", 34.1, -118.2], ["Moscow", 55.8, 37.6],
+  ["London", 51.5, -.1], ["Paris", 48.9, 2.4], ["Lima", -12.0, -77.0], ["Bogota", 4.7, -74.1], ["Santiago", -33.4, -70.7], ["Sydney", -33.9, 151.2],
+  ["Auckland", -36.8, 174.8], ["Johannesburg", -26.2, 28.0], ["Nairobi", -1.3, 36.8], ["Tehran", 35.7, 51.4], ["Bangkok", 13.8, 100.5], ["Seoul", 37.6, 127.0],
+  ["Taipei", 25.0, 121.6], ["Anchorage", 61.2, -149.9], ["Honolulu", 21.3, -157.9], ["Vancouver", 49.3, -123.1], ["San Francisco", 37.8, -122.4],
+  ["Reykjavik", 64.1, -21.9], ["Rome", 41.9, 12.5], ["Madrid", 40.4, -3.7], ["Berlin", 52.5, 13.4], ["Athens", 38.0, 23.7], ["Kathmandu", 27.7, 85.3],
+  ["Singapore", 1.35, 103.8], ["Perth", -32.0, 115.9], ["Wellington", -41.3, 174.8], ["Port Moresby", -9.4, 147.2], ["Suva", -18.1, 178.4],
+  ["Lisbon", 38.7, -9.1], ["Cape Town", -33.9, 18.4], ["Addis Ababa", 9.0, 38.7], ["Buenos Aires", -34.6, -58.4], ["Houston", 29.8, -95.4]];
+const ambient = { seen: {}, ripples: [], origin: null, originId: "", arcs: [] };
+function ambientOrigin() {
+  const quakes = visible("quakes");
+  if (!quakes.length) { ambient.origin = null; ambient.originId = ""; return null; }
+  const big = quakes.reduce((m, q) => (q.mag > m.mag ? q : m)), id = String(big.id ?? big.title);
+  if (id !== ambient.originId) {
+    ambient.originId = id; ambient.origin = big;
+    ambient.arcs = CITIES.map(([name, lat, lon]) => ({ name, to: [lon, lat], d: d3.geoDistance([big.lon, big.lat], [lon, lat]) }))
+      .sort((x, y) => x.d - y.d).slice(0, 3);
+  }
+  return ambient.origin;
+}
+function arcPoints(from, to, sky, proj) {
+  const interp = d3.geoInterpolate(from, to), dist = d3.geoDistance(from, to), pts = [];
+  const lift = Math.min(.32, .04 + dist * .3);
+  for (let i = 0; i <= 28; i++) {
+    const t = i / 28, [lon, lat] = interp(t), bump = Math.sin(Math.PI * t);
+    if (state.view === "2d") {
+      const p = proj([lon, lat]);
+      pts.push(p ? { x: p[0], y: p[1] - bump * Math.min(70, dist * proj.scale() * .3), vis: true } : null);
+    } else {
+      const s = sky(lon, lat, 0, lift * bump);
+      pts.push({ x: s.x, y: s.y, vis: s.seen });
+    }
+  }
+  return pts;
+}
+function drawAmbient(sky, proj, facing) {
+  const now = performance.now(), live = motion.ripples;
+  const origin = ambientOrigin();
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  if (origin) {
+    const iss = sats.by.stations.find((s) => s.it.n === "ISS (ZARYA)");
+    const from = [origin.lon, origin.lat];
+    const lines = ambient.arcs.map((c) => ({ to: c.to, label: c.name, rgb: "255,165,135", a: .3 }));
+    if (iss && isFinite(iss.lon)) lines.push({ to: [iss.lon, iss.lat], label: "ISS", rgb: "160,215,255", a: .24 });
+    lines.forEach((ln, n) => {
+      const pts = arcPoints(from, ln.to, sky, proj);
+      const run = (pen) => {
+        let open = false;
+        ctx.beginPath();
+        pts.forEach((p, i) => {
+          const gap = !p || !p.vis || (i && pts[i - 1] && Math.abs(p.x - pts[i - 1].x) > width / 2);
+          if (gap) { open = false; return; }
+          if (!open) { ctx.moveTo(p.x, p.y); open = true; } else ctx.lineTo(p.x, p.y);
+        });
+        pen();
+      };
+      ctx.lineWidth = .8; ctx.setLineDash([]); ctx.strokeStyle = `rgba(${ln.rgb},${ln.a * .6})`;
+      run(() => ctx.stroke());
+      if (live) {
+        ctx.lineWidth = 1.1; ctx.setLineDash([3, 9]); ctx.lineDashOffset = -motion.t / 45; ctx.strokeStyle = `rgba(${ln.rgb},${ln.a * 2})`;
+        run(() => ctx.stroke());
+        ctx.setLineDash([]);
+        const tt = ((motion.t / 3400) + n * .27) % 1, p = pts[Math.round(tt * 28)];
+        if (p && p.vis) { ctx.fillStyle = `rgba(${ln.rgb},.85)`; ctx.beginPath(); ctx.arc(p.x, p.y, 1.8, 0, 2 * Math.PI); ctx.fill(); }
+      }
+      const end = pts[28];
+      if (end && end.vis) {
+        ctx.fillStyle = `rgba(${ln.rgb},.8)`; ctx.beginPath(); ctx.arc(end.x, end.y, 1.7, 0, 2 * Math.PI); ctx.fill();
+        if (zoom >= 1.4 || state.view === "2d") {
+          ctx.globalCompositeOperation = "source-over";
+          ctx.font = "9px system-ui, sans-serif"; ctx.textBaseline = "middle"; ctx.fillStyle = `rgba(${ln.rgb},.8)`;
+          ctx.fillText(ln.label, end.x + 5, end.y); ctx.globalCompositeOperation = "lighter";
+        }
+      }
+    });
+    ctx.setLineDash([]);
+    // A slow ring from the strongest quake, where the arcs start.
+    if (live && facing(from)) {
+      const p = proj(from);
+      if (p) for (let j = 0; j < 2; j++) {
+        const ph = ((now / 2600) + j / 2) % 1;
+        ctx.strokeStyle = `rgba(255,130,110,${.5 * (1 - ph)})`; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.arc(p[0], p[1], 5 + 30 * ph, 0, 2 * Math.PI); ctx.stroke();
+      }
+    }
+  }
+  // Rings where a new event has just arrived.
+  ambient.ripples = ambient.ripples.filter((r) => now - r.t0 < 4200);
+  if (live) for (const r of ambient.ripples) {
+    if (!facing([r.lon, r.lat])) continue;
+    const p = proj([r.lon, r.lat]);
+    if (!p) continue;
+    const age = (now - r.t0) / 4200;
+    for (let j = 0; j < 3; j++) {
+      const ph = age - j * .14;
+      if (ph <= 0 || ph >= 1) continue;
+      ctx.strokeStyle = `rgba(${LIGHT[r.key] || "255,255,255"},${.85 * (1 - ph) * (1 - ph)})`; ctx.lineWidth = 1.6 - ph;
+      ctx.beginPath(); ctx.arc(p[0], p[1], 4 + 58 * (1 - Math.pow(1 - ph, 2)), 0, 2 * Math.PI); ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+// Called after every data refresh: ring any event that was not there last time and happened in the past 45 minutes.
+function noteNew() {
+  for (const key of ["quakes", "natural", "outbreaks", "storms", "volcanoes", "wildfires"]) {
+    const layer = LAYERS[key];
+    let items = state.data[srcOf(key)]?.items || [];
+    if (layer?.pick) items = items.filter(layer.pick);
+    const prev = ambient.seen[key], ids = new Set(items.map((i) => String(i.id ?? i.title)));
+    if (prev) {
+      let n = 0;
+      for (const it of items) {
+        if (prev.has(String(it.id ?? it.title)) || n >= 8) continue;
+        if (!it.time || Date.now() - Date.parse(it.time) > 45 * 60000) continue;
+        const where = places(key, it)[0];
+        if (where) { ambient.ripples.push({ lon: where[0], lat: where[1], t0: performance.now(), key }); n++; }
+      }
+    }
+    ambient.seen[key] = ids;
+  }
+}
 
 // The look of the satellites follows PhinD: closed orbit rings that float above the globe (brighter in front, fainter behind),
 // a glow and a small drawn spacecraft on each, and one label per group.
@@ -1068,7 +1196,7 @@ function renderTrend(history) {
   }));
 }
 
-function renderAll() { renderLayers(); renderFeed(); renderSources(); renderStatus(); redraw(); }
+function renderAll() { noteNew(); renderLayers(); renderFeed(); renderSources(); renderStatus(); renderTicker(); redraw(); }
 
 // ---------- data ----------
 
@@ -1278,6 +1406,113 @@ function renderHud() {
     setText("h-qplace", (big.title || "").replace(/^M\s*[\d.]+\s*-\s*/, ""));
   } else { setText("h-qmax", ""); setText("h-qplace", ""); }
 }
+// ---------- the live ticker ----------
+function flyToItem(key, item) {
+  const where = places(key, item)[0];
+  if (!where) { state.tab = "space"; renderFeed(); return; }
+  state.selected = item;
+  center = [where[0], Math.max(-85, Math.min(85, where[1]))];
+  zoom = Math.max(zoom, 4);
+  motion.idleAt = performance.now() + 8000;
+  renderFeed(); redraw();
+}
+let tickerSig = "";
+function renderTicker() {
+  const track = $("t-track");
+  if (!track) return;
+  const rows = [];
+  const add = (key, items, take, text) => {
+    for (const item of items.slice(0, take)) rows.push({ key, item, time: item.time ? Date.parse(item.time) : 0, text: text(item) });
+  };
+  const byTime = (list) => list.slice().sort((x, y) => Date.parse(y.time) - Date.parse(x.time));
+  const quakes = byTime(visible("quakes"));
+  const strong = quakes.filter((q) => q.mag >= 4.5);
+  add("quakes", strong.length >= 4 ? strong : quakes, 8, (q) => `M ${q.mag.toFixed(1)} ${(q.title || "").replace(/^M\s*[\d.]+\s*-\s*/, "")}`);
+  add("outbreaks", byTime(visible("outbreaks")), 3, (o) => o.title);
+  add("storms", byTime(visible("storms")), 3, (s) => s.title);
+  add("volcanoes", byTime(visible("volcanoes")), 2, (v) => v.title);
+  add("wildfires", byTime(visible("wildfires")), 2, (w) => w.title);
+  add("natural", byTime(visible("natural")), 3, (n) => n.title);
+  const flare = (state.data.spaceweather?.items || []).filter((i) => i.kind === "flare").at(-1);
+  if (flare) rows.push({ key: "flare", item: flare, time: Date.parse(flare.time) || 0, text: `Solar flare ${flare.class}` });
+  rows.sort((x, y) => y.time - x.time);
+  const shown = rows.slice(0, 26);
+  const sig = shown.map((r) => r.key + r.text + (r.item.time || "")).join("|");
+  if (sig === tickerSig) return;
+  tickerSig = sig;
+  if (!shown.length) { track.replaceChildren(el("span", "Waiting for data...", { class: "t-item" })); track.style.animation = "none"; return; }
+  const make = (r) => {
+    const colour = r.key === "flare" ? "#ffd23f" : LAYERS[r.key]?.color || "#9fb3c8";
+    const node = el("button", null, { class: "t-item", type: "button", title: "Show on the globe" });
+    node.append(el("i", null, { style: `background:${colour}` }), el("span", r.text), el("em", r.time ? ago(new Date(r.time).toISOString()) : ""));
+    node.addEventListener("click", () => (r.key === "flare" ? (state.tab = "space", renderFeed()) : flyToItem(r.key, r.item)));
+    return node;
+  };
+  track.replaceChildren(...shown.map(make), ...shown.map(make));
+  const seconds = Math.max(30, track.scrollWidth / 2 / 38); // about 38 pixels a second
+  track.style.animation = REDUCED ? "none" : `ticker-scroll ${seconds}s linear infinite`;
+}
+setInterval(renderTicker, 30000);
+
+// ---------- floating panels: drag them anywhere, resize them, they remember where you left them ----------
+const PANEL_KEY = "wm.panels";
+const panelState = () => { try { return JSON.parse(localStorage.getItem(PANEL_KEY) || "{}"); } catch { return {}; } };
+const panelSave = (obj) => { try { localStorage.setItem(PANEL_KEY, JSON.stringify(obj)); } catch { /* storage can be unavailable */ } };
+let panelTop = 5;
+function floatPanel(node) {
+  const id = node.dataset.panel, wrap = $("mapwrap");
+  const clamp = (x, y) => {
+    const w = wrap.clientWidth, h = wrap.clientHeight;
+    return [Math.max(0, Math.min(x, w - Math.min(node.offsetWidth, w))), Math.max(0, Math.min(y, h - Math.min(node.offsetHeight, h)))];
+  };
+  const place = (x, y) => {
+    [x, y] = clamp(x, y);
+    Object.assign(node.style, { left: x + "px", top: y + "px", right: "auto", bottom: "auto" });
+    return [x, y];
+  };
+  const save = () => {
+    const box = node.getBoundingClientRect(), outer = wrap.getBoundingClientRect(), all = panelState();
+    all[id] = { x: Math.round(box.left - outer.left), y: Math.round(box.top - outer.top), w: Math.round(box.width), h: Math.round(box.height) };
+    panelSave(all);
+  };
+  const saved = panelState()[id];
+  if (saved) {
+    if (saved.w) node.style.width = saved.w + "px";
+    if (saved.h && id !== "ticker") node.style.height = saved.h + "px";
+    place(saved.x, saved.y);
+  }
+  let drag = null;
+  node.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.target.closest("button, a")) return;
+    const box = node.getBoundingClientRect();
+    if (e.clientX > box.right - 18 && e.clientY > box.bottom - 18) return; // the corner is the resize handle
+    drag = { dx: e.clientX - box.left, dy: e.clientY - box.top };
+    node.style.zIndex = ++panelTop;
+    node.setPointerCapture(e.pointerId);
+    node.classList.add("dragging");
+    e.preventDefault();
+  });
+  node.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const outer = wrap.getBoundingClientRect();
+    place(e.clientX - outer.left - drag.dx, e.clientY - outer.top - drag.dy);
+  });
+  const stop = () => { if (!drag) return; drag = null; node.classList.remove("dragging"); save(); };
+  node.addEventListener("pointerup", stop);
+  node.addEventListener("pointercancel", stop);
+  let timer = 0, first = true;
+  new ResizeObserver(() => {
+    if (first) { first = false; return; }
+    clearTimeout(timer); timer = setTimeout(() => { if (node.style.left) place(parseFloat(node.style.left), parseFloat(node.style.top)); save(); }, 250);
+  }).observe(node);
+  new ResizeObserver(() => { if (node.style.left) place(parseFloat(node.style.left), parseFloat(node.style.top)); }).observe(wrap);
+}
+document.querySelectorAll("[data-panel]").forEach(floatPanel);
+$("panels-reset").addEventListener("click", () => {
+  try { localStorage.removeItem(PANEL_KEY); } catch { /* ignore */ }
+  document.querySelectorAll("[data-panel]").forEach((n) => { n.removeAttribute("style"); n.style.zIndex = ""; });
+});
+
 setInterval(renderHud, 1000);
 
 setInterval(loadData, 10 * 60000);
