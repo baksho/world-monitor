@@ -381,9 +381,16 @@ def parse_gdacs(body, kind, moment=None):
 
 
 # ---- fire hotspots (NASA FIRMS, 24 h VIIRS), gathered into half-degree cells
-def parse_hotspots(lines, cell=0.5, cap=20000):
+def parse_hotspots(lines, cell=0.5, cap=20000, since=None):
     cells = {}
     for row in csv.DictReader(lines):
+        if since is not None:  # the area API counts whole UTC days, so keep only the last 24 hours
+            try:
+                when = datetime.strptime(row["acq_date"] + row["acq_time"].zfill(4), "%Y-%m-%d%H%M").replace(tzinfo=timezone.utc)
+            except (KeyError, ValueError, AttributeError):
+                continue
+            if when < since:
+                continue
         try:
             lat, lon, frp = float(row["latitude"]), float(row["longitude"]), float(row["frp"])
         except (KeyError, TypeError, ValueError):
@@ -545,13 +552,13 @@ def fetch_hotspots():
     if not key:  # the keyless global file has come back header-only; a free FIRMS MAP_KEY (repo secret) uses the area API
         urls = [("global file", "https://firms.modaps.eosdis.nasa.gov/data/active_fire/suomi-npp-viirs-c2/csv/SUOMI_VIIRS_C2_Global_24h.csv")]
     else:
-        urls = [(name, f"https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/{name}/world/1") for name in FIRMS_SOURCES]
+        urls = [(name, f"https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/{name}/world/2") for name in FIRMS_SOURCES]
     seen, best = [], []
     for name, url in urls:
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         with urllib.request.urlopen(request, timeout=180) as response:
             body = response.read().decode("utf-8", "replace")
-        items = parse_hotspots(io.StringIO(body, newline=""))
+        items = parse_hotspots(io.StringIO(body, newline=""), since=now() - timedelta(hours=24))
         if len(items) >= 500:  # a normal day has thousands of cells; a handful means the source is still catching up
             return items
         if items and len(items) > len(best):

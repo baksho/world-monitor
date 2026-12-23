@@ -235,6 +235,12 @@ class NewSources(unittest.TestCase):
         self.assertEqual(items[0], {"lat": 10.25, "lon": 20.25, "n": 2, "frp": 9})
         self.assertEqual(len(items), 2)
 
+    def test_hotspots_keep_only_the_last_24_hours(self):
+        rows = ["latitude,longitude,frp,confidence,acq_date,acq_time",
+                "10.1,20.1,5,n,2026-12-22,1300", "10.1,30.1,5,n,2026-12-21,0900", "10.1,40.1,5,n,bad,0000"]
+        since = datetime(2026, 12, 22, 2, 0, tzinfo=timezone.utc)
+        self.assertEqual(len(fetch.parse_hotspots(rows, since=since)), 1)
+
     def test_aircraft_only_airborne_with_heading(self):
         up = ["abc123", "DLH123  ", "Germany", 0, 0, 8.5, 50.0, 10000, False, 230.4, 87.2]
         ground = ["d", "X", "Y", 0, 0, 8.5, 50.0, 0, True, 0, 0]
