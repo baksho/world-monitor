@@ -122,15 +122,85 @@ function drawSky(g, proj, R, gcx, gcy) {
     buckets[bi].moveTo(x + s.r, y); buckets[bi].arc(x, y, s.r, 0, 2 * Math.PI);
   }
   buckets.forEach((p, i) => { g.fillStyle = `rgba(205,228,255,${alphas[i]})`; g.fill(p); });
-  // The sun: a warm glow in its direction on screen. It is brightest behind the globe, where it rims the edge.
-  const [rl, rp] = d3.geoRotation(proj.rotate())(subsolar(new Date())).map((d) => d * RAD);
-  const sx = Math.cos(rp) * Math.sin(rl), sy = -Math.sin(rp), sz = Math.cos(rp) * Math.cos(rl);
-  const reach = Math.max(width, height) * .62, px = gcx + sx * reach, py = gcy + sy * reach;
-  const power = .75 + .25 * (1 - sz) / 2, radius = Math.min(width, height) * (.5 + .25 * (1 - sz) / 2);
-  const sun = g.createRadialGradient(px, py, 0, px, py, radius);
-  sun.addColorStop(0, `rgba(255,244,214,${.7 * power})`); sun.addColorStop(.12, `rgba(255,214,150,${.3 * power})`);
-  sun.addColorStop(.45, `rgba(255,150,80,${.09 * power})`); sun.addColorStop(1, "rgba(255,130,60,0)");
-  g.fillStyle = sun; g.fillRect(px - radius, py - radius, radius * 2, radius * 2);
+  drawBodies(g, proj, gcx, gcy);
+}
+
+// Sun, Moon, naked-eye planets and the brightest stars, at their real directions for this moment.
+// Computed with the astronomy-engine library (checked against the sun position used for the night side).
+const STAR_LIST = [ // name, RA h m s, Dec sign d m s (J2000), brightness
+  ["Sirius", 6, 45, 8.9, -1, 16, 42, 58, 1], ["Canopus", 6, 23, 57.1, -1, 52, 41, 44, .9], ["Arcturus", 14, 15, 39.7, 1, 19, 10, 57, .85],
+  ["Vega", 18, 36, 56.3, 1, 38, 47, 1, .85], ["Capella", 5, 16, 41.4, 1, 45, 59, 53, .8], ["Rigel", 5, 14, 32.3, -1, 8, 12, 6, .8],
+  ["Betelgeuse", 5, 55, 10.3, 1, 7, 24, 25, .8], ["Procyon", 7, 39, 18.1, 1, 5, 13, 30, .75], ["Altair", 19, 50, 47, 1, 8, 52, 6, .7],
+  ["Aldebaran", 4, 35, 55.2, 1, 16, 30, 33, .7], ["Antares", 16, 29, 24.5, -1, 26, 25, 55, .7], ["Spica", 13, 25, 11.6, -1, 11, 9, 41, .65],
+  ["Fomalhaut", 22, 57, 39, -1, 29, 37, 20, .6], ["Deneb", 20, 41, 25.9, 1, 45, 16, 49, .65], ["Pollux", 7, 45, 18.9, 1, 28, 1, 34, .6],
+  ["Regulus", 10, 8, 22.3, 1, 11, 58, 2, .6], ["Polaris", 2, 31, 49.1, 1, 89, 15, 51, .5],
+].map(([name, h, m, s, sg, dd, dm, ds, size]) => ({ name, ra: (h + m / 60 + s / 3600) * 15, dec: sg * (dd + dm / 60 + ds / 3600), size }));
+const PLANET_LOOK = { Venus: "#fff1c9", Mars: "#ff8a5c", Jupiter: "#ffd9a0", Saturn: "#e9d9a6" };
+let skyBodies = { minute: -1, list: [] };
+function bodiesNow() {
+  const now = new Date(), minute = Math.floor(now / 60000);
+  if (skyBodies.minute === minute) return skyBodies.list;
+  const list = [];
+  if (window.Astronomy) {
+    const A = window.Astronomy, gast = A.SiderealTime(now) * 15, rot = A.Rotation_EQJ_EQD(now);
+    const wrap = (lon) => ((lon % 360) + 540) % 360 - 180;
+    for (const name of ["Sun", "Moon", "Venus", "Mars", "Jupiter", "Saturn"]) {
+      const q = A.EquatorFromVector(A.RotateVector(rot, A.GeoVector(name, now, true)));
+      const item = { name, lon: wrap(q.ra * 15 - gast), lat: q.dec };
+      if (name === "Moon") { item.lit = A.Illumination("Moon", now).phase_fraction; item.waxing = A.MoonPhase(now) < 180; }
+      list.push(item);
+    }
+    for (const s of STAR_LIST) list.push({ name: s.name, star: true, size: s.size, lon: wrap(s.ra - gast), lat: s.dec });
+  }
+  skyBodies = { minute, list };
+  return list;
+}
+function drawBodies(g, proj, gcx, gcy) {
+  const rotate = d3.geoRotation(proj.rotate());
+  const spot = (b) => {
+    const [rl, rp] = rotate([b.lon, b.lat]).map((d) => d * RAD);
+    const sx = Math.cos(rp) * Math.sin(rl), sy = -Math.sin(rp), sz = Math.cos(rp) * Math.cos(rl);
+    return { x: gcx + sx * width * .46, y: gcy + sy * height * .44, z: sz };
+  };
+  const text = (label, x, y, color, align = "left") => {
+    g.font = "10px system-ui, sans-serif"; g.textAlign = align; g.textBaseline = "middle";
+    g.fillStyle = color; g.fillText(label, x + (align === "left" ? 9 : -9), y);
+  };
+  for (const b of bodiesNow()) {
+    const p = spot(b);
+    if (p.x < 6 || p.y < 6 || p.x > width - 6 || p.y > height - 6) continue;
+    if (b.star) {
+      const r = 1.4 + b.size * 1.6, a = .35 + b.size * .4;
+      g.strokeStyle = `rgba(215,232,255,${a * .55})`; g.lineWidth = .7;
+      g.beginPath(); g.moveTo(p.x - r * 2.2, p.y); g.lineTo(p.x + r * 2.2, p.y); g.moveTo(p.x, p.y - r * 2.2); g.lineTo(p.x, p.y + r * 2.2); g.stroke();
+      g.fillStyle = `rgba(235,244,255,${a})`; g.beginPath(); g.arc(p.x, p.y, r * .7, 0, 2 * Math.PI); g.fill();
+      if (b.size >= .75) text(b.name, p.x, p.y, "rgba(170,190,215,.55)");
+    } else if (b.name === "Sun") {
+      const radius = Math.min(width, height) * .3, power = .6 + .4 * (1 - p.z) / 2;
+      const glow = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, radius);
+      glow.addColorStop(0, `rgba(255,236,190,${.5 * power})`); glow.addColorStop(.2, `rgba(255,190,110,${.18 * power})`); glow.addColorStop(1, "rgba(255,140,60,0)");
+      g.fillStyle = glow; g.fillRect(p.x - radius, p.y - radius, radius * 2, radius * 2);
+      g.fillStyle = "#fff6dc"; g.beginPath(); g.arc(p.x, p.y, 4.5, 0, 2 * Math.PI); g.fill();
+      text("Sun", p.x, p.y, "rgba(255,225,170,.85)");
+    } else if (b.name === "Moon") {
+      const r = 6.5;
+      g.fillStyle = "#1b2636"; g.beginPath(); g.arc(p.x, p.y, r, 0, 2 * Math.PI); g.fill();
+      // Lit part: a half disc on the lit side plus or minus an ellipse for the terminator.
+      const k = 1 - 2 * b.lit, side = b.waxing ? 1 : -1;
+      g.fillStyle = "#e9edf2"; g.beginPath();
+      g.arc(p.x, p.y, r, -Math.PI / 2, Math.PI / 2, side < 0);
+      g.ellipse(p.x, p.y, Math.abs(k) * r, r, 0, Math.PI / 2, -Math.PI / 2, (k > 0) === (side > 0));
+      g.fill();
+      text(`Moon ${Math.round(b.lit * 100)}%`, p.x, p.y, "rgba(225,232,242,.85)");
+    } else {
+      const col = PLANET_LOOK[b.name], r = b.name === "Venus" || b.name === "Jupiter" ? 3 : 2.4;
+      const halo = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 4);
+      halo.addColorStop(0, col + "99"); halo.addColorStop(1, col + "00");
+      g.fillStyle = halo; g.fillRect(p.x - r * 4, p.y - r * 4, r * 8, r * 8);
+      g.fillStyle = col; g.beginPath(); g.arc(p.x, p.y, r, 0, 2 * Math.PI); g.fill();
+      text(b.name, p.x, p.y, col + "cc");
+    }
+  }
 }
 
 let baseCv = null, baseKey = "";
