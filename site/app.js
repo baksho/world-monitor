@@ -105,11 +105,10 @@ function drawSky(g, proj, R, gcx, gcy) {
   for (const [t, al] of [[0, 0], [.12, .012], [.24, .04], [.36, .1], [.44, .16], [.5, .2], [.56, .16], [.64, .1], [.76, .04], [.88, .012], [1, 0]])
     band.addColorStop(t, `rgba(${t > .3 && t < .7 ? "210,198,255" : "160,180,255"},${al})`);
   g.fillStyle = band; g.fillRect(-diag, -bw, diag * 2, bw * 2);
-  // A brighter, warmer core that fades toward both ends, and a thin dark dust lane through it.
+  // A brighter, warmer core that fades out in every direction.
   const along = g.createRadialGradient(0, 0, 0, 0, 0, diag * .8);
   along.addColorStop(0, "rgba(255,225,190,.16)"); along.addColorStop(.5, "rgba(255,225,190,.06)"); along.addColorStop(1, "rgba(255,225,190,0)");
   g.save(); g.scale(1, .3); g.fillStyle = along; g.fillRect(-diag, -diag, diag * 2, diag * 2); g.restore();
-  g.fillStyle = "rgba(5,8,14,.28)"; g.beginPath(); g.ellipse(-diag * .1, bw * .06, diag * .55, bw * .05, 0, 0, 2 * Math.PI); g.fill();
   g.restore();
   // Stars, batched by brightness.
   const buckets = [new Path2D(), new Path2D(), new Path2D(), new Path2D()];
