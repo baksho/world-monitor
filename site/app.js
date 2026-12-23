@@ -41,7 +41,7 @@ const tip = document.getElementById("tip");
 const $ = (id) => document.getElementById(id);
 
 let width = 0, height = 0, zoom = 1, center = [0, 20], frame = 0;
-let land = null, borders = null, coarse = null, coarseBorders = null, centroids = new Map(), dots = [];
+let countryFeats = [], marineFeats = [], land = null, borders = null, coarse = null, coarseBorders = null, centroids = new Map(), dots = [];
 let movingUntil = 0, settle = 0;
 
 // Motion: the globe turns slowly when left alone, and every light sends out ripples.
@@ -226,8 +226,12 @@ function drawBase(g, proj, turning) {
   fill({ type: "Sphere" }, "#0f1a27");
   stroke(d3.geoGraticule10(), "#1a2838", 0.5);
   const moving = (performance.now() < movingUntil || turning) && coarse;
-  if (moving) { fill(coarse, "#25364a"); if (coarseBorders) stroke(coarseBorders, "#3b5069", 0.6); }
-  else if (land) { fill(land, "#25364a"); stroke(borders, "#3b5069", 0.6); }
+  const shape = moving ? coarse : land, lines = moving ? coarseBorders : borders;
+  if (shape) {
+    fill(shape, "#25364a");
+    if (LAYERS.snow.on) paintSnow(g, proj, shape, path, globe3d);
+    if (lines) stroke(lines, "#3b5069", 0.6);
+  }
   if (LAYERS.night.on) fill(d3.geoCircle().center(antisolar(new Date())).radius(90)(), "rgba(0,0,0,.35)");
   const aurora = LAYERS.aurora.on && (state.data.spaceweather?.items || []).find((i) => i.kind === "aurora");
   if (aurora) {
@@ -274,25 +278,29 @@ function glowSprite(key, radius, strength) {
   return c;
 }
 
-// Snowfall: a soft white-blue patch over each grid cell that is snowing now, with a few flakes scattered in it.
+// Snowfall: the land itself turns white-blue where it is snowing. Soft patches around each snowing grid cell,
+// clipped to the coastline so nothing spills into the sea.
+function paintSnow(g, proj, shape, path, globe3d) {
+  const cells = visible("snow");
+  if (!cells.length) return;
+  const reach = Math.max(6, proj.scale() * .062);
+  g.save();
+  g.beginPath(); path(shape); g.clip();
+  for (const cell of cells) {
+    if (globe3d && d3.geoDistance([cell.lon, cell.lat], center) >= Math.PI / 2 + .05) continue;
+    const p = proj([cell.lon, cell.lat]);
+    if (!p || p[0] < -reach || p[1] < -reach || p[0] > width + reach || p[1] > height + reach) continue;
+    const power = Math.min(1, .55 + cell.s * .9), gr = g.createRadialGradient(p[0], p[1], 0, p[0], p[1], reach);
+    gr.addColorStop(0, `rgba(236,246,255,${.82 * power})`); gr.addColorStop(.55, `rgba(222,238,255,${.55 * power})`); gr.addColorStop(1, "rgba(215,235,255,0)");
+    g.fillStyle = gr; g.fillRect(p[0] - reach, p[1] - reach, reach * 2, reach * 2);
+  }
+  g.restore();
+}
+// The patches themselves are in the base layer; this only makes each snowing cell hoverable.
 function drawSnow(proj, surface) {
-  const onScreen = (x, y) => x > -20 && y > -20 && x < width + 20 && y < height + 20;
-  const reach = Math.max(4, proj.scale() * .042);
   for (const cell of visible("snow")) {
     const p = surface(cell);
-    if (!p || !onScreen(p.x, p.y)) continue;
-    const power = Math.min(1, .3 + cell.s * .5), gr = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, reach);
-    gr.addColorStop(0, `rgba(215,238,255,${.7 * power})`); gr.addColorStop(.6, `rgba(190,225,255,${.3 * power})`); gr.addColorStop(1, "rgba(190,225,255,0)");
-    ctx.fillStyle = gr; ctx.fillRect(p.x - reach, p.y - reach, reach * 2, reach * 2);
-    let seed = Math.abs(Math.round(cell.lat * 131 + cell.lon * 17)) + 1;
-    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    ctx.fillStyle = `rgba(245,251,255,${.55 + .4 * power})`;
-    const flakes = 3 + Math.min(5, Math.round(cell.s * 3));
-    for (let i = 0; i < flakes; i++) {
-      const ang = rnd() * 2 * Math.PI, dist = Math.sqrt(rnd()) * reach * .8;
-      ctx.beginPath(); ctx.arc(p.x + Math.cos(ang) * dist, p.y + Math.sin(ang) * dist, .7 + rnd() * .9, 0, 2 * Math.PI); ctx.fill();
-    }
-    dots.push({ x: p.x, y: p.y, r: Math.max(5, reach * .6), key: "snow", item: cell });
+    if (p && p.x > -20 && p.y > -20 && p.x < width + 20 && p.y < height + 20) dots.push({ x: p.x, y: p.y, r: Math.max(6, proj.scale() * .03), key: "snow", item: cell });
   }
 }
 
@@ -306,7 +314,7 @@ function draw() {
   ctx.clearRect(0, 0, width, height);
   // The sky, globe, land and rim change only when the view does, so they are drawn once and reused
   // while only the lights and their ripples move. While the globe turns they are redrawn each frame, from the light outline.
-  const key = [state.view, center[0], center[1], zoom, width, height, ratio, !!land, !!coarse, LAYERS.night.on, LAYERS.aurora.on, LAYERS.nav.on || LAYERS.geo.on, state.data.spaceweather?.fetched_at, turning, performance.now() < movingUntil, Math.floor(Date.now() / 60000)].join("|");
+  const key = [state.view, center[0], center[1], zoom, width, height, ratio, !!land, !!coarse, LAYERS.night.on, LAYERS.aurora.on, LAYERS.snow.on, state.data.snow?.fetched_at, LAYERS.nav.on || LAYERS.geo.on, state.data.spaceweather?.fetched_at, turning, performance.now() < movingUntil, Math.floor(Date.now() / 60000)].join("|");
   if (key !== baseKey || !baseCv) {
     if (!baseCv) baseCv = document.createElement("canvas");
     if (baseCv.width !== canvas.width || baseCv.height !== canvas.height) { baseCv.width = canvas.width; baseCv.height = canvas.height; }
@@ -905,7 +913,7 @@ const LAYER_INFO = {
   storms: "Tropical cyclones from the Global Disaster Alert and Coordination System.",
   volcanoes: "Volcanic eruption alerts from the Global Disaster Alert and Coordination System.",
   wildfires: "Large wildfire alerts from the Global Disaster Alert and Coordination System.",
-  snow: "Where it is snowing now: modelled snowfall on a 4 degree grid over land, excluding Antarctica. Not station measurements.",
+  snow: "Where it is snowing now: land turns white where the model shows snowfall, on a 4 degree grid excluding Antarctica. Not station measurements.",
   hotspots: "Heat detections from satellites, grouped into grid cells. Each is a likely fire, not a confirmed one.",
   stations: "The ISS, Tiangong and the Hubble Space Telescope, with their orbits. Orbit heights are not to scale.",
   satsci: "Weather, science and Earth observation satellites.",
@@ -1191,6 +1199,7 @@ getJSON("vendor/countries-50m.json").then((topology) => {
   const countries = topology.objects.countries;
   land = topojson.merge(topology, countries.geometries);
   borders = topojson.mesh(topology, countries, (a, b) => a !== b);
+  countryFeats = topojson.feature(topology, countries).features.map((f) => ({ f, box: d3.geoBounds(f) }));
   for (const f of topojson.feature(topology, countries).features) {
     // Use the largest piece so overseas territories do not drag the marker into the sea.
     const parts = f.geometry.type === "MultiPolygon"
@@ -1201,10 +1210,31 @@ getJSON("vendor/countries-50m.json").then((topology) => {
   redraw();
 }).catch(() => { $("status").textContent = "The map outline could not be loaded."; });
 
+getJSON("vendor/marine.json").then((c) => { marineFeats = c.features; }).catch(() => {});
+
 loadData().then(loadLiveQuakes);
 // ---------- corner readouts ----------
 const pad2 = (n) => String(n).padStart(2, "0");
 const setText = (id, text) => { const n = $(id); if (n && n.textContent !== text) n.textContent = text; };
+// Which country or sea is a point over? Countries from the 50 m outline, seas from Natural Earth's marine areas.
+const properName = (s) => (s === s.toUpperCase() ? s.toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase()) : s);
+let whereCache = { lon: 999, lat: 999, name: "" };
+function whereIs(lon, lat) {
+  if (Math.abs(lon - whereCache.lon) < .15 && Math.abs(lat - whereCache.lat) < .15) return whereCache.name;
+  let name = "";
+  for (const { f, box: [[w, s], [e, n]] } of countryFeats) {
+    if (lat < s || lat > n || (w <= e ? lon < w || lon > e : lon < w && lon > e)) continue;
+    if (d3.geoContains(f, [lon, lat])) { name = f.properties.name; break; }
+  }
+  if (!name) {
+    const sea = marineFeats.find((f) => d3.geoContains(f, [lon, lat]));
+    if (sea) name = properName(sea.properties.n);
+    else if (lat > 66.5) name = "Arctic Ocean";
+    else if (lat < -60) name = "Southern Ocean";
+  }
+  whereCache = { lon, lat, name };
+  return name;
+}
 function renderHud() {
   const now = new Date();
   setText("h-clock", `${pad2(now.getUTCHours())}:${pad2(now.getUTCMinutes())}:${pad2(now.getUTCSeconds())}`);
@@ -1214,13 +1244,14 @@ function renderHud() {
   // ISS
   const iss = sats.by.stations.find((s) => s.it.n === "ISS (ZARYA)");
   if (iss && isFinite(iss.lon)) {
-    const over = land && d3.geoContains(land, [iss.lon, iss.lat]) ? "land" : "open water";
+    const over = countryFeats.length ? whereIs(iss.lon, iss.lat) || "open water" : "";
     const horizon = Math.PI / 2 + Math.acos(6371 / (6371 + iss.alt));
     const sunlit = d3.geoDistance([iss.lon, iss.lat], sub) < horizon;
     setText("h-iss1", `${Math.round(iss.alt)} km up · ${(iss.vel * 3600).toLocaleString("en", { maximumFractionDigits: 0 })} km/h`);
     setText("h-iss2", fmtPos(iss.lat, iss.lon));
-    setText("h-iss3", `Over ${over} · ${sunlit ? "sunlit" : "in shadow"}`);
-  } else { setText("h-iss1", "Locating..."); setText("h-iss2", ""); setText("h-iss3", ""); }
+    setText("h-iss3", over ? `Over ${over}` : "");
+    setText("h-iss4", sunlit ? "In sunlight" : "In Earth's shadow");
+  } else { setText("h-iss1", "Locating..."); setText("h-iss2", ""); setText("h-iss3", ""); setText("h-iss4", ""); }
   // Space weather
   const sw = state.data.spaceweather?.items || [];
   const kp = sw.filter((i) => i.kind === "kp").at(-1);
