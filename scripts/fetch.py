@@ -570,6 +570,44 @@ def fetch_hotspots():
     raise ValueError("FIRMS gave no rows. " + "; ".join(seen))
 
 
+# ---- snowfall (Open-Meteo current conditions on a 4 degree grid over land)
+def parse_snow(points, answers, minimum=0.05):
+    """points: [[lat, lon], ...]; answers: the matching Open-Meteo 'current' objects, or None where a chunk failed."""
+    items = []
+    for (lat, lon), answer in zip(points, answers):
+        try:
+            cm = float(answer["current"]["snowfall"])
+            temp = answer["current"].get("temperature_2m")
+        except (KeyError, TypeError, ValueError):
+            continue
+        if cm >= minimum and valid_point(lon, lat):
+            items.append({"lat": lat, "lon": lon, "s": round(cm, 2), "t": None if temp is None else round(float(temp), 1)})
+    items.sort(key=lambda i: -i["s"])
+    return items
+
+
+def fetch_snow(chunk=100):
+    points = json.loads((ROOT / "scripts" / "snow_grid.json").read_text(encoding="utf-8"))
+    answers, failures = [], []
+    for start in range(0, len(points), chunk):
+        part = points[start:start + chunk]
+        url = ("https://api.open-meteo.com/v1/forecast?latitude=" + ",".join(str(p[0]) for p in part)
+               + "&longitude=" + ",".join(str(p[1]) for p in part) + "&current=snowfall,temperature_2m&timezone=UTC")
+        try:
+            body = json.loads(http_get(url, timeout=60))
+            body = body if isinstance(body, list) else [body]
+            if len(body) != len(part):
+                raise ValueError("wrong number of answers")
+            answers.extend(body)
+        except Exception as exc:  # keep going; a missing chunk only leaves a gap
+            failures.append(f"{type(exc).__name__}: {exc}")
+            answers.extend([None] * len(part))
+        time.sleep(1)
+    if len(failures) * chunk > len(points) / 2:
+        raise ValueError("Open-Meteo failed for most of the grid. " + "; ".join(failures[:2]))
+    return parse_snow(points, answers)
+
+
 def fetch_aircraft():
     return parse_aircraft(http_get("https://opensky-network.org/api/states/all", timeout=90))
 
@@ -589,6 +627,7 @@ SOURCES = {
     "gdacs": (fetch_gdacs, 0, True),
     "hotspots": (fetch_hotspots, 3, False),
     "aircraft": (fetch_aircraft, 1, False),
+    "snow": (fetch_snow, 4, True),  # 947 grid points per pull keeps this inside the free Open-Meteo daily limit
 }
 
 

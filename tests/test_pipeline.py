@@ -241,6 +241,13 @@ class NewSources(unittest.TestCase):
         since = datetime(2026, 12, 22, 2, 0, tzinfo=timezone.utc)
         self.assertEqual(len(fetch.parse_hotspots(rows, since=since)), 1)
 
+    def test_snow_keeps_only_cells_that_are_snowing(self):
+        points = [[60, 10], [46, 8], [10, 20], [50, 50]]
+        answers = [{"current": {"snowfall": 0.4, "temperature_2m": -2.34}}, {"current": {"snowfall": 0.0, "temperature_2m": 1}},
+                   None, {"current": {"snowfall": 1.2}}]
+        items = fetch.parse_snow(points, answers)
+        self.assertEqual(items, [{"lat": 50, "lon": 50, "s": 1.2, "t": None}, {"lat": 60, "lon": 10, "s": 0.4, "t": -2.3}])
+
     def test_aircraft_only_airborne_with_heading(self):
         up = ["abc123", "DLH123  ", "Germany", 0, 0, 8.5, 50.0, 10000, False, 230.4, 87.2]
         ground = ["d", "X", "Y", 0, 0, 8.5, 50.0, 0, True, 0, 0]

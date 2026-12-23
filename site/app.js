@@ -8,6 +8,7 @@ const LAYERS = {
   volcanoes:   { label: "Volcanic eruptions", color: "#ff5fa2", on: true, src: "gdacs", pick: (i) => i.type === "VO" },
   wildfires:   { label: "Wildfire alerts", color: "#ffd23f", on: true, src: "gdacs", pick: (i) => i.type === "WF" },
   hotspots:    { label: "Fire hotspots", color: "#ff4d2e", on: false },
+  snow:        { label: "Snowfall", color: "#bfe6ff", on: false },
   stations:    { src: "satellites", label: "Stations and Hubble", color: "#e8f1ff", on: true, sat: true, group: "Space" },
   satsci:      { src: "satellites", label: "Weather and science", color: "#7bd88f", on: false, sat: true },
   nav:         { src: "satellites", label: "Navigation (GPS etc.)", color: "#8fb4ff", on: false, sat: true },
@@ -21,7 +22,7 @@ const LAYERS = {
 const NAMES = {
   quakes: "USGS", natural: "NASA EONET", outbreaks: "WHO", gdacs: "GDACS", headlines: "GDELT",
   arxiv: "arXiv", tech: "Hacker News", biomed: "Europe PMC", datacenters: "OpenStreetMap",
-  satellites: "CelesTrak", spaceweather: "NOAA SWPC", hotspots: "NASA FIRMS", aircraft: "OpenSky",
+  satellites: "CelesTrak", spaceweather: "NOAA SWPC", hotspots: "NASA FIRMS", aircraft: "OpenSky", snow: "Open-Meteo",
 };
 const srcOf = (key) => LAYERS[key]?.src || key;
 const srcName = (key) => NAMES[srcOf(key)] || "";
@@ -127,14 +128,14 @@ function drawSky(g, proj, R, gcx, gcy) {
 
 // Sun, Moon, naked-eye planets and the brightest stars, at their real directions for this moment.
 // Computed with the astronomy-engine library (checked against the sun position used for the night side).
-const STAR_LIST = [ // name, RA h m s, Dec sign d m s (J2000), brightness
-  ["Sirius", 6, 45, 8.9, -1, 16, 42, 58, 1], ["Canopus", 6, 23, 57.1, -1, 52, 41, 44, .9], ["Arcturus", 14, 15, 39.7, 1, 19, 10, 57, .85],
-  ["Vega", 18, 36, 56.3, 1, 38, 47, 1, .85], ["Capella", 5, 16, 41.4, 1, 45, 59, 53, .8], ["Rigel", 5, 14, 32.3, -1, 8, 12, 6, .8],
-  ["Betelgeuse", 5, 55, 10.3, 1, 7, 24, 25, .8], ["Procyon", 7, 39, 18.1, 1, 5, 13, 30, .75], ["Altair", 19, 50, 47, 1, 8, 52, 6, .7],
-  ["Aldebaran", 4, 35, 55.2, 1, 16, 30, 33, .7], ["Antares", 16, 29, 24.5, -1, 26, 25, 55, .7], ["Spica", 13, 25, 11.6, -1, 11, 9, 41, .65],
-  ["Fomalhaut", 22, 57, 39, -1, 29, 37, 20, .6], ["Deneb", 20, 41, 25.9, 1, 45, 16, 49, .65], ["Pollux", 7, 45, 18.9, 1, 28, 1, 34, .6],
-  ["Regulus", 10, 8, 22.3, 1, 11, 58, 2, .6], ["Polaris", 2, 31, 49.1, 1, 89, 15, 51, .5],
-].map(([name, h, m, s, sg, dd, dm, ds, size]) => ({ name, ra: (h + m / 60 + s / 3600) * 15, dec: sg * (dd + dm / 60 + ds / 3600), size }));
+const STAR_LIST = [ // name, RA h m s, Dec sign d m s (J2000), apparent magnitude (lower is brighter)
+  ["Sirius", 6, 45, 8.9, -1, 16, 42, 58, -1.46], ["Canopus", 6, 23, 57.1, -1, 52, 41, 44, -0.74], ["Arcturus", 14, 15, 39.7, 1, 19, 10, 57, -0.05],
+  ["Vega", 18, 36, 56.3, 1, 38, 47, 1, 0.03], ["Capella", 5, 16, 41.4, 1, 45, 59, 53, 0.08], ["Rigel", 5, 14, 32.3, -1, 8, 12, 6, 0.13],
+  ["Betelgeuse", 5, 55, 10.3, 1, 7, 24, 25, 0.42], ["Procyon", 7, 39, 18.1, 1, 5, 13, 30, 0.34], ["Altair", 19, 50, 47, 1, 8, 52, 6, 0.76],
+  ["Aldebaran", 4, 35, 55.2, 1, 16, 30, 33, 0.86], ["Antares", 16, 29, 24.5, -1, 26, 25, 55, 1.06], ["Spica", 13, 25, 11.6, -1, 11, 9, 41, 0.97],
+  ["Fomalhaut", 22, 57, 39, -1, 29, 37, 20, 1.16], ["Deneb", 20, 41, 25.9, 1, 45, 16, 49, 1.25], ["Pollux", 7, 45, 18.9, 1, 28, 1, 34, 1.14],
+  ["Regulus", 10, 8, 22.3, 1, 11, 58, 2, 1.36], ["Polaris", 2, 31, 49.1, 1, 89, 15, 51, 1.98],
+].map(([name, h, m, s, sg, dd, dm, ds, mag]) => ({ name, ra: (h + m / 60 + s / 3600) * 15, dec: sg * (dd + dm / 60 + ds / 3600), mag }));
 const PLANET_LOOK = { Venus: "#fff1c9", Mars: "#ff8a5c", Jupiter: "#ffd9a0", Saturn: "#e9d9a6" };
 let skyBodies = { minute: -1, list: [] };
 function bodiesNow() {
@@ -147,14 +148,17 @@ function bodiesNow() {
     for (const name of ["Sun", "Moon", "Venus", "Mars", "Jupiter", "Saturn"]) {
       const q = A.EquatorFromVector(A.RotateVector(rot, A.GeoVector(name, now, true)));
       const item = { name, lon: wrap(q.ra * 15 - gast), lat: q.dec };
+      if (name !== "Sun" && name !== "Moon") item.mag = A.Illumination(name, now).mag;
       if (name === "Moon") { item.lit = A.Illumination("Moon", now).phase_fraction; item.waxing = A.MoonPhase(now) < 180; }
       list.push(item);
     }
-    for (const s of STAR_LIST) list.push({ name: s.name, star: true, size: s.size, lon: wrap(s.ra - gast), lat: s.dec });
+    for (const s of STAR_LIST) list.push({ name: s.name, star: true, mag: s.mag, lon: wrap(s.ra - gast), lat: s.dec });
   }
   skyBodies = { minute, list };
   return list;
 }
+const markSize = (mag) => Math.max(.9, Math.min(4.4, 1 + (2.6 - mag) * .6));
+const markAlpha = (mag) => Math.max(.4, Math.min(1, .5 + (1.6 - mag) * .14));
 function drawBodies(g, proj, gcx, gcy) {
   const rotate = d3.geoRotation(proj.rotate());
   const spot = (b) => {
@@ -170,18 +174,18 @@ function drawBodies(g, proj, gcx, gcy) {
     const p = spot(b);
     if (p.x < 6 || p.y < 6 || p.x > width - 6 || p.y > height - 6) continue;
     if (b.star) {
-      const r = 1.4 + b.size * 1.6, a = .35 + b.size * .4;
+      const r = markSize(b.mag), a = markAlpha(b.mag);
       g.strokeStyle = `rgba(215,232,255,${a * .55})`; g.lineWidth = .7;
       g.beginPath(); g.moveTo(p.x - r * 2.2, p.y); g.lineTo(p.x + r * 2.2, p.y); g.moveTo(p.x, p.y - r * 2.2); g.lineTo(p.x, p.y + r * 2.2); g.stroke();
-      g.fillStyle = `rgba(235,244,255,${a})`; g.beginPath(); g.arc(p.x, p.y, r * .7, 0, 2 * Math.PI); g.fill();
-      if (b.size >= .75) text(b.name, p.x, p.y, "rgba(170,190,215,.55)");
+      g.fillStyle = `rgba(235,244,255,${a})`; g.beginPath(); g.arc(p.x, p.y, r * .75, 0, 2 * Math.PI); g.fill();
+      if (b.mag < 1.5) text(b.name, p.x, p.y, "rgba(170,190,215,.55)");
     } else if (b.name === "Sun") {
-      const radius = Math.min(width, height) * .3, power = .6 + .4 * (1 - p.z) / 2;
+      const radius = Math.min(width, height) * .38, power = .85 + .15 * (1 - p.z) / 2;
       const glow = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, radius);
-      glow.addColorStop(0, `rgba(255,236,190,${.5 * power})`); glow.addColorStop(.2, `rgba(255,190,110,${.18 * power})`); glow.addColorStop(1, "rgba(255,140,60,0)");
+      glow.addColorStop(0, `rgba(255,244,214,${.95 * power})`); glow.addColorStop(.12, `rgba(255,222,150,${.6 * power})`); glow.addColorStop(.35, `rgba(255,175,95,${.2 * power})`); glow.addColorStop(1, "rgba(255,140,60,0)");
       g.fillStyle = glow; g.fillRect(p.x - radius, p.y - radius, radius * 2, radius * 2);
-      g.fillStyle = "#fff6dc"; g.beginPath(); g.arc(p.x, p.y, 4.5, 0, 2 * Math.PI); g.fill();
-      text("Sun", p.x, p.y, "rgba(255,225,170,.85)");
+      g.fillStyle = "#fffaf0"; g.beginPath(); g.arc(p.x, p.y, 6, 0, 2 * Math.PI); g.fill();
+      text("Sun", p.x + 3, p.y, "rgba(255,235,190,.95)");
     } else if (b.name === "Moon") {
       const r = 6.5;
       g.fillStyle = "#1b2636"; g.beginPath(); g.arc(p.x, p.y, r, 0, 2 * Math.PI); g.fill();
@@ -193,7 +197,7 @@ function drawBodies(g, proj, gcx, gcy) {
       g.fill();
       text(`Moon ${Math.round(b.lit * 100)}%`, p.x, p.y, "rgba(225,232,242,.85)");
     } else {
-      const col = PLANET_LOOK[b.name], r = b.name === "Venus" || b.name === "Jupiter" ? 3 : 2.4;
+      const col = PLANET_LOOK[b.name], r = markSize(b.mag) * .8;
       const halo = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 4);
       halo.addColorStop(0, col + "99"); halo.addColorStop(1, col + "00");
       g.fillStyle = halo; g.fillRect(p.x - r * 4, p.y - r * 4, r * 8, r * 8);
@@ -270,6 +274,28 @@ function glowSprite(key, radius, strength) {
   return c;
 }
 
+// Snowfall: a soft white-blue patch over each grid cell that is snowing now, with a few flakes scattered in it.
+function drawSnow(proj, surface) {
+  const onScreen = (x, y) => x > -20 && y > -20 && x < width + 20 && y < height + 20;
+  const reach = Math.max(4, proj.scale() * .042);
+  for (const cell of visible("snow")) {
+    const p = surface(cell);
+    if (!p || !onScreen(p.x, p.y)) continue;
+    const power = Math.min(1, .3 + cell.s * .5), gr = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, reach);
+    gr.addColorStop(0, `rgba(215,238,255,${.7 * power})`); gr.addColorStop(.6, `rgba(190,225,255,${.3 * power})`); gr.addColorStop(1, "rgba(190,225,255,0)");
+    ctx.fillStyle = gr; ctx.fillRect(p.x - reach, p.y - reach, reach * 2, reach * 2);
+    let seed = Math.abs(Math.round(cell.lat * 131 + cell.lon * 17)) + 1;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    ctx.fillStyle = `rgba(245,251,255,${.55 + .4 * power})`;
+    const flakes = 3 + Math.min(5, Math.round(cell.s * 3));
+    for (let i = 0; i < flakes; i++) {
+      const ang = rnd() * 2 * Math.PI, dist = Math.sqrt(rnd()) * reach * .8;
+      ctx.beginPath(); ctx.arc(p.x + Math.cos(ang) * dist, p.y + Math.sin(ang) * dist, .7 + rnd() * .9, 0, 2 * Math.PI); ctx.fill();
+    }
+    dots.push({ x: p.x, y: p.y, r: Math.max(5, reach * .6), key: "snow", item: cell });
+  }
+}
+
 function draw() {
   frame = 0;
   if (!width || !height) return;
@@ -318,6 +344,7 @@ function draw() {
       squares("hotspots", hot.filter((h) => h.frp >= lo && h.frp < hi), 2.6, a, surface);
     }
   }
+  if (LAYERS.snow.on) drawSnow(proj, surface);
   if (LAYERS.aircraft.on) squares("aircraft", aircraftNow(), 1.8, .8, (e) => sky(e.lon, e.lat, 10));
   for (const key of ["starlink", "geo", "nav", "satsci"]) if (LAYERS[key].on) drawGroup(key, sky);
   // Events: a glowing light each, bigger earthquakes a little larger.
@@ -823,6 +850,7 @@ function describe({ key, item }) {
       meta: [GROUP_LABEL[item.it.g], `${Math.round(item.alt)} km up`, `${item.vel.toFixed(2)} km/s`].join(" · ") };
   }
   if (key === "hotspots") return { title: "Fire hotspots", url: "", meta: `NASA FIRMS · ${plural(item.n, "detection")} in this half-degree cell · strongest ${item.frp} MW` };
+  if (key === "snow") return { title: "Snowfall", url: "", meta: `Open-Meteo · ${item.s} cm in the last hour` + (item.t == null ? "" : ` · ${item.t}°C`) + " · model value for a 4° grid cell" };
   if (key === "aircraft") return { title: item.c || item.i, url: "", meta: "OpenSky · estimated position from the hourly snapshot" };
   const note = item.note || item.category || (item.alert ? `${item.alert} alert` + (item.country ? ` · ${item.country}` : "") : "");
   return { title: item.title, url: item.url, meta: [srcName(key) || "OpenStreetMap", note, item.time && ago(item.time)].filter(Boolean).join(" · ") };
@@ -877,6 +905,7 @@ const LAYER_INFO = {
   storms: "Tropical cyclones from the Global Disaster Alert and Coordination System.",
   volcanoes: "Volcanic eruption alerts from the Global Disaster Alert and Coordination System.",
   wildfires: "Large wildfire alerts from the Global Disaster Alert and Coordination System.",
+  snow: "Where it is snowing now: modelled snowfall (cm in the last hour) on a 4 degree grid over land, excluding Antarctica. Not station measurements.",
   hotspots: "Heat detections from satellites, grouped into grid cells. Each is a likely fire, not a confirmed one.",
   stations: "The ISS, Tiangong and the Hubble Space Telescope, with their orbits. Orbit heights are not to scale.",
   satsci: "Weather, science and Earth observation satellites.",

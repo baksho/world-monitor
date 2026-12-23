@@ -73,6 +73,7 @@ GitHub Actions (hourly) ──► scripts/fetch.py ──► site/data/*.json �
 | Space weather | [NOAA SWPC](https://www.swpc.noaa.gov) | Kp, scales, flares, aurora forecast |
 | Aircraft | [OpenSky](https://opensky-network.org) | Hourly snapshot, moved along each heading in the browser |
 | Fire hotspots | [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov) | Needs a free key, see below |
+| Snowfall | [Open-Meteo](https://open-meteo.com) | Modelled current snowfall on a 4 degree land grid, refreshed every 4 hours. Free for non-commercial use (CC BY 4.0) |
 | Data centers | [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors (ODbL) | Refreshed weekly |
 | Headlines | [GDELT](https://www.gdeltproject.org) | Rate limited, so sometimes stale |
 | Tech and research | [Hacker News](https://hn.algolia.com), [arXiv](https://arxiv.org), [Europe PMC](https://europepmc.org) | |
