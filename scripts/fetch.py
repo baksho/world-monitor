@@ -546,16 +546,20 @@ def fetch_hotspots():
         urls = [("global file", "https://firms.modaps.eosdis.nasa.gov/data/active_fire/suomi-npp-viirs-c2/csv/SUOMI_VIIRS_C2_Global_24h.csv")]
     else:
         urls = [(name, f"https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/{name}/world/1") for name in FIRMS_SOURCES]
-    seen = []
+    seen, best = [], []
     for name, url in urls:
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         with urllib.request.urlopen(request, timeout=180) as response:
             body = response.read().decode("utf-8", "replace")
         items = parse_hotspots(io.StringIO(body, newline=""))
-        if items:
+        if len(items) >= 500:  # a normal day has thousands of cells; a handful means the source is still catching up
             return items
+        if items and len(items) > len(best):
+            best = items
         # Say what came back (never the key), so a bad key, a limit or an empty feed is visible on the page.
         seen.append(f"{name}: {len(body)} bytes " + " ".join(body[:70].replace(key, "***" if key else "").split()))
+    if best:
+        return best
     raise ValueError("FIRMS gave no rows. " + "; ".join(seen))
 
 
