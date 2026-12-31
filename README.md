@@ -2,7 +2,7 @@
 
 <img src="docs/logo.svg" alt="World Monitor" height="90">
 
-**A live globe of what is happening on and above Earth.**
+**A live globe of what is happening on and above the Earth.**
 
 Earthquakes, storms, wildfires, outbreaks, the ISS and thousands of satellites, space weather and
 aircraft, on one interactive map. A static site that refreshes itself every hour: no server, no database, no API key.
